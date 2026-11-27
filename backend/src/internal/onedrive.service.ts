@@ -56,6 +56,10 @@ export class OneDriveService {
     return this.graphAuth.configured;
   }
 
+  diagnose() {
+    return this.graphAuth.diagnose();
+  }
+
   /** Configuración visible en la pantalla de estado (sin secretos). */
   describeConfig() {
     return {
@@ -65,12 +69,14 @@ export class OneDriveService {
     };
   }
 
-  private async request(path: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
-    const token = await this.graphAuth.getAccessToken();
+  private async request(path: string, init: RequestInit = {}, attempt = 0, refreshed = false): Promise<Response> {
+    const token = await this.graphAuth.getAccessToken(refreshed);
     if (!token) {
       throw new GraphError(
         503,
-        'Microsoft 365 no está configurado o no se pudo obtener el token (revisa AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET).',
+        this.graphAuth.lastError
+          ? `Microsoft rechazó las credenciales: ${this.graphAuth.lastError}`
+          : 'Microsoft 365 no está configurado o no se pudo obtener el token (revisa AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET).',
       );
     }
     const url = path.startsWith('http') ? path : `${this.graphAuth.baseUrl}${path}`;
@@ -78,11 +84,16 @@ export class OneDriveService {
       ...init,
       headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) },
     });
+    // Permisos recién concedidos en Azure: el token en caché aún no los trae.
+    // Se pide un token nuevo y se reintenta una vez.
+    if ((res.status === 401 || res.status === 403) && !refreshed) {
+      return this.request(path, init, attempt, true);
+    }
     // Limitación de Microsoft Graph: se respeta Retry-After y se reintenta.
     if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt < 4) {
       const wait = Number(res.headers.get('Retry-After')) || 2 ** attempt;
       await new Promise((r) => setTimeout(r, Math.min(wait, 30) * 1000));
-      return this.request(path, init, attempt + 1);
+      return this.request(path, init, attempt + 1, refreshed);
     }
     return res;
   }
@@ -93,7 +104,8 @@ export class OneDriveService {
       const body = await res.text();
       let msg = body;
       try {
-        msg = JSON.parse(body)?.error?.message || body;
+        const e = JSON.parse(body)?.error;
+        msg = e ? `${e.message || ''}${e.code ? ` [${e.code}]` : ''}` : body;
       } catch {
         /* texto plano */
       }
@@ -114,17 +126,50 @@ export class OneDriveService {
    *  - Una ruta dentro de la biblioteca configurada (SHAREPOINT_SITE_ID / SHAREPOINT_DRIVE_ID),
    *    ej. "Obras/OB-2026-01 Puente Daule/SST"
    */
-  async resolveFolder(input: { url?: string; path?: string }): Promise<GraphItem & { driveId: string }> {
+  /** Enlace a la raíz de un OneDrive personal, ej. https://etinar-my.sharepoint.com/personal/acoque_etinar_com */
+  static personalRoot(url: string): { host: string; segment: string; canonical: string; isRootOnly: boolean } | null {
+    const m = url.trim().match(/^https:\/\/([a-z0-9-]+-my\.sharepoint\.com)\/personal\/([^/?#]+)(\/[^?#]*)?/i);
+    if (!m) return null;
+    const rest = (m[3] || '').replace(/\/+$/, '');
+    return {
+      host: m[1],
+      segment: m[2],
+      canonical: `https://${m[1]}/personal/${m[2]}`,
+      isRootOnly: rest === '' || /^\/documents$/i.test(rest),
+    };
+  }
+
+  /**
+   * Resuelve la carpeta a vincular. Acepta:
+   *  - Un enlace copiado de OneDrive/SharePoint ("Copiar vínculo" / "Compartir")
+   *  - La dirección del OneDrive personal (…-my.sharepoint.com/personal/usuario_etinar_com):
+   *    se abre su carpeta raíz y se navega hasta la carpeta deseada.
+   *  - Una ruta dentro de la biblioteca configurada (SHAREPOINT_SITE_ID / SHAREPOINT_DRIVE_ID)
+   *
+   * Si el enlace compartido no se puede abrir con permisos de aplicación (403/404)
+   * y es de un OneDrive personal, se abre la raíz de ese OneDrive (viaOwnerDrive).
+   */
+  async resolveFolder(input: { url?: string; path?: string }): Promise<GraphItem & { driveId: string; viaOwnerDrive?: string }> {
     let item: GraphItem;
+    let viaOwnerDrive: string | undefined;
     if (input.url) {
-      item = await this.json<GraphItem>(
-        `/shares/${OneDriveService.encodeShareUrl(input.url)}/driveItem?$select=${SELECT}`,
-      );
+      const personal = OneDriveService.personalRoot(input.url);
+      if (personal?.isRootOnly) {
+        item = await this.personalDriveRoot(personal.host, personal.segment);
+        viaOwnerDrive = personal.canonical;
+      } else {
+        try {
+          item = await this.json<GraphItem>(`/shares/${OneDriveService.encodeShareUrl(input.url)}/driveItem?$select=${SELECT}`);
+        } catch (err) {
+          if (personal && err instanceof GraphError && [400, 403, 404].includes(err.status)) {
+            item = await this.personalDriveRoot(personal.host, personal.segment);
+            viaOwnerDrive = personal.canonical;
+          } else throw err;
+        }
+      }
     } else if (input.path) {
       const clean = input.path.replace(/^\/+|\/+$/g, '');
-      item = await this.json<GraphItem>(
-        `${this.libraryRoot()}/root:/${encodeURI(clean)}?$select=${SELECT}`,
-      );
+      item = await this.json<GraphItem>(`${this.libraryRoot()}/root:/${encodeURI(clean)}?$select=${SELECT}`);
     } else {
       throw new GraphError(400, 'Indica el enlace de la carpeta o su ruta en la biblioteca.');
     }
@@ -133,7 +178,14 @@ export class OneDriveService {
     }
     const driveId = item.parentReference?.driveId;
     if (!driveId) throw new GraphError(500, 'Graph no devolvió el identificador de la biblioteca (driveId).');
-    return { ...item, driveId };
+    return { ...item, driveId, viaOwnerDrive };
+  }
+
+  /** Raíz del OneDrive personal (usa el sitio personal; no depende de enlaces compartidos). */
+  private async personalDriveRoot(host: string, segment: string): Promise<GraphItem> {
+    const site = await this.json<any>(`/sites/${host}:/personal/${segment}?$select=id`);
+    const root = await this.json<GraphItem>(`/sites/${site.id}/drive/root?$select=${SELECT}`);
+    return { ...root, name: root.name === 'root' ? `OneDrive de ${segment}` : root.name };
   }
 
   private libraryRoot(): string {
@@ -164,7 +216,7 @@ export class OneDriveService {
     const root = await this.resolveFolder({ url: input.url, path: input.path });
     if (!input.subPath) return root;
     const sub = await this.getByPath(root.driveId, root.id, input.subPath);
-    return { ...sub, driveId: root.driveId };
+    return { ...sub, driveId: root.driveId, viaOwnerDrive: root.viaOwnerDrive };
   }
 
   async getItem(driveId: string, itemId: string): Promise<GraphItem> {

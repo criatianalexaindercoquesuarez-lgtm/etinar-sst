@@ -17,6 +17,7 @@ export default function LinkFolderModal({ projectId, projectName, onClose, onDon
   const [roots, setRoots] = useState<{ sst: string; mdt: string }>({ sst: '', mdt: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     api.get('/internal/status').then((r) => setRoots({ sst: r.data.settings.rootLinkSst || '', mdt: r.data.settings.rootLinkMdt || '' })).catch(() => {});
@@ -30,6 +31,11 @@ export default function LinkFolderModal({ projectId, projectName, onClose, onDon
     setErr('');
     try {
       const { data } = await api.post('/internal/drive/explore', { ...src(), subPath: path });
+      if (data.effectiveUrl && data.effectiveUrl !== url.trim()) {
+        // El enlace compartido no se pudo abrir: se navega desde la raíz del OneDrive.
+        setUrl(data.effectiveUrl);
+        setNotice('El enlace compartido no se puede abrir con los permisos de la aplicación, así que se muestra la raíz del OneDrive del propietario. Navega hasta la carpeta de la obra y vincúlala.');
+      }
       setTree(data);
       setSubPath(path);
     } catch (e) {
@@ -72,8 +78,8 @@ export default function LinkFolderModal({ projectId, projectName, onClose, onDon
           </div>
         )}
         <label className="block text-xs text-steel-600">
-          Enlace de la carpeta (OneDrive/SharePoint: clic derecho → "Copiar vínculo")
-          <input className={inputCls} value={url} onChange={(e) => { setUrl(e.target.value); setTree(null); setSubPath(''); }} placeholder="https://etinar-my.sharepoint.com/…" />
+          Enlace de la carpeta (OneDrive/SharePoint: clic derecho → "Copiar vínculo") o dirección del OneDrive, ej. https://etinar-my.sharepoint.com/personal/acoque_etinar_com
+          <input className={inputCls} value={url} onChange={(e) => { setUrl(e.target.value); setTree(null); setSubPath(''); setNotice(''); }} placeholder="https://etinar-my.sharepoint.com/…" />
         </label>
 
         <button className={btnSecondary} disabled={!url.trim() || busy} onClick={() => explore('')}>
@@ -131,6 +137,7 @@ export default function LinkFolderModal({ projectId, projectName, onClose, onDon
           </label>
         </div>
         <p className="text-xs text-steel-400">Se leen solo los metadatos (no se copian archivos). Las cargas desde el sistema se guardan dentro de esta misma carpeta.</p>
+        {notice && <p className="text-xs text-amarillo-600 bg-amarillo-100 rounded p-2">{notice}</p>}
         {err && <p className="text-sm text-rojo-600">{err}</p>}
         <button className={btnPrimary} onClick={link} disabled={!url.trim() || busy}>
           {busy ? 'Verificando acceso…' : 'Vincular carpeta'}

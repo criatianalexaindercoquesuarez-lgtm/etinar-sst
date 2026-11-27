@@ -96,6 +96,13 @@ export class InternalController {
     return this.svc.addLink(req.user, id, body);
   }
 
+  /** Prueba real de la conexión con Microsoft 365 (token + permisos concedidos). */
+  @Get('diagnostics')
+  @Roles(...EDITORS)
+  diagnostics() {
+    return this.driveSync.diagnose();
+  }
+
   @Post('drive/explore')
   @Roles(...EDITORS)
   explore(@Body() body: any) {

@@ -15,6 +15,20 @@ export default function InternalSettings() {
   const [weekKey, setWeekKey] = useState('');
   const [monthKey, setMonthKey] = useState('');
   const [section, setSection] = useState<'reportes' | 'actividades' | 'am196'>('reportes');
+  const [diag, setDiag] = useState<any>(null);
+  const [testing, setTesting] = useState(false);
+
+  async function testConnection() {
+    setTesting(true);
+    try {
+      const { data } = await api.get('/internal/diagnostics');
+      setDiag(data);
+    } catch (e) {
+      setDiag({ error: errMsg(e), checks: {}, grantedPermissions: [], missingPermissions: [] });
+    } finally {
+      setTesting(false);
+    }
+  }
 
   function load() {
     api.get('/internal/status').then((r) => {
@@ -73,7 +87,44 @@ export default function InternalSettings() {
 
       {section === 'reportes' && (
         <>
-          <Card title="Conexión con Microsoft 365">
+          <Card
+            title="Conexión con Microsoft 365"
+            actions={
+              canEdit && (
+                <button className={btnSecondary} onClick={testConnection} disabled={testing}>
+                  {testing ? 'Probando…' : 'Probar conexión'}
+                </button>
+              )
+            }
+          >
+            {diag && (
+              <div className={`mb-4 text-sm rounded border p-3 space-y-1 ${diag.tokenOk && !diag.missingPermissions.length ? 'bg-verde-100 border-verde-600/30' : 'bg-rojo-100 border-rojo-600/30'}`}>
+                <div className="font-semibold">
+                  {diag.tokenOk
+                    ? diag.missingPermissions.length
+                      ? 'Conectado con Microsoft, pero faltan permisos'
+                      : 'Conexión con Microsoft 365 correcta'
+                    : 'Microsoft no acepta las credenciales'}
+                </div>
+                {diag.error && <div>{diag.error}</div>}
+                {Object.entries(diag.checks || {}).filter(([k]) => k !== 'rawHadSpacesOrQuotes').map(([k, v]: any) => (
+                  <div key={k} className="text-xs">
+                    {k === 'tenantId' ? 'AZURE_TENANT_ID' : k === 'clientId' ? 'AZURE_CLIENT_ID' : 'AZURE_CLIENT_SECRET'}: <b>{v}</b>
+                  </div>
+                ))}
+                {diag.checks?.rawHadSpacesOrQuotes && <div className="text-xs">Aviso: algún valor tenía espacios o comillas; el sistema los limpia automáticamente.</div>}
+                {diag.tokenOk && (
+                  <div className="text-xs">
+                    Permisos concedidos: {diag.grantedPermissions.join(', ') || 'ninguno'}
+                    {diag.missingPermissions.length > 0 && (
+                      <>
+                        {' '}· <b>Faltan: {diag.missingPermissions.join(', ')}</b> (Azure → Permisos de API → agregar como permiso de Aplicación → Conceder consentimiento de administrador)
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <ul className="text-sm space-y-2">
               <Check ok={status.azureConfigured} label="Credenciales de Azure AD (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET)" />
               <Check ok={status.siteConfigured} label="Sitio de SharePoint (SHAREPOINT_SITE_ID) — opcional si vinculas carpetas por enlace" optional />

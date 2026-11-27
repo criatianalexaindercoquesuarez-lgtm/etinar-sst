@@ -49,6 +49,12 @@ export class DriveSyncService {
         const folder = await this.onedrive.resolveTarget({ url: body.url, path: body.path, subPath: body.subPath });
         const dup = await this.linksRepo.findOne({ where: { projectId, driveId: folder.driveId, itemId: folder.id } });
         if (dup) throw new BadRequestException(`Esa carpeta ya está vinculada a la obra (${dup.label || dup.folderName}).`);
+        if (folder.viaOwnerDrive && body.url && body.url !== folder.viaOwnerDrive && !body.subPath) {
+          throw new BadRequestException(
+            'El enlace compartido no se puede abrir directamente. Pulsa "Ver subcarpetas", navega desde la raíz del OneDrive hasta la carpeta de la obra y vincúlala.',
+          );
+        }
+        if (folder.viaOwnerDrive) link.sourceUrl = folder.viaOwnerDrive;
         Object.assign(link, {
           driveId: folder.driveId,
           itemId: folder.id,
@@ -80,6 +86,10 @@ export class DriveSyncService {
     return saved;
   }
 
+  diagnose() {
+    return this.onedrive.diagnose();
+  }
+
   /** Explora un enlace antes de vincularlo: muestra sus subcarpetas (ej. una por obra). */
   async explore(body: { url?: string; path?: string; subPath?: string }) {
     if (!this.onedrive.configured) throw new BadRequestException('Microsoft 365 no está configurado todavía: no se puede explorar OneDrive.');
@@ -90,6 +100,9 @@ export class DriveSyncService {
         name: folder.name,
         webUrl: folder.webUrl,
         subPath: body.subPath || '',
+        // Si el enlace compartido no se pudo abrir, se navega desde la raíz del OneDrive:
+        // el navegador debe seguir usando esta dirección para que la ruta sea coherente.
+        effectiveUrl: folder.viaOwnerDrive || null,
         folders: children.filter((c) => c.folder).map((c) => ({ name: c.name, childCount: c.folder?.childCount ?? 0 })).sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true })),
         files: children.filter((c) => !c.folder).length,
       };
