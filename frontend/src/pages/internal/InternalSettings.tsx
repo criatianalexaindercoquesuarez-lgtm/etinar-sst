@@ -39,15 +39,27 @@ export default function InternalSettings() {
   }
   useEffect(load, []);
 
-  async function save() {
+  const [saveState, setSaveState] = useState<{ where: string; ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState('');
+
+  async function save(where = 'reportes') {
+    setSaving(where);
+    setSaveState(null);
     try {
       await api.put('/internal/settings', cfg);
-      setMsg('Configuración guardada.');
+      setSaveState({ where, ok: true, text: '✓ Guardado' });
       load();
     } catch (e) {
-      setMsg(errMsg(e));
+      setSaveState({ where, ok: false, text: `No se pudo guardar: ${errMsg(e)}` });
+    } finally {
+      setSaving('');
     }
   }
+
+  const SaveFeedback = ({ where }: { where: string }) =>
+    saveState && saveState.where === where ? (
+      <span className={`text-sm font-semibold ${saveState.ok ? 'text-verde-600' : 'text-rojo-600'}`}>{saveState.text}</span>
+    ) : null;
 
   async function send(type: string, key: string) {
     setSending(type);
@@ -157,9 +169,12 @@ export default function InternalSettings() {
                 <input className={inputCls} disabled={!canEdit} value={cfg.rootLinkMdt || ''} onChange={(e) => setCfg({ ...cfg, rootLinkMdt: e.target.value })} placeholder="https://etinar-my.sharepoint.com/…" />
               </label>
               {canEdit && (
-                <button className={btnPrimary} onClick={save}>
-                  <Save size={15} /> Guardar enlaces
-                </button>
+                <div className="flex items-center gap-3">
+                  <button className={btnPrimary} onClick={() => save('enlaces')} disabled={saving === 'enlaces'}>
+                    <Save size={15} /> {saving === 'enlaces' ? 'Guardando…' : 'Guardar enlaces'}
+                  </button>
+                  <SaveFeedback where="enlaces" />
+                </div>
               )}
             </div>
           </Card>
@@ -205,9 +220,12 @@ export default function InternalSettings() {
                 Correo diario con alertas nuevas (actividades no ejecutadas, AM 196 vencido o por actualizar)
               </label>
               {canEdit && (
-                <button className={btnPrimary} onClick={save}>
-                  <Save size={15} /> Guardar configuración
-                </button>
+                <div className="flex items-center gap-3">
+                  <button className={btnPrimary} onClick={() => save('reportes')} disabled={saving === 'reportes'}>
+                    <Save size={15} /> {saving === 'reportes' ? 'Guardando…' : 'Guardar configuración'}
+                  </button>
+                  <SaveFeedback where="reportes" />
+                </div>
               )}
             </div>
           </Card>
