@@ -71,7 +71,7 @@ export default function TargetDrawer({
       setLinkId(sug?.linkId || r.data.links?.[0]?.id || '');
       setFolderPath(sug?.folderPath || '');
       const it = r.data.item;
-      if (it) setCfg({ responsibleStaffId: it.responsibleStaffId || '', responsibleName: it.responsibleName || '', folderPath: it.folderPath || '', linkId: it.linkId || '', notes: it.notes || '' });
+      if (it) setCfg({ responsibleStaffId: it.responsibleStaffId || '', responsibleName: it.responsibleName || '', folderPath: it.folderPath || '', linkId: it.linkId || '', notes: it.notes || '', applicabilityOverride: it.applicabilityOverride || '' });
       const pid = r.data.activity?.projectId || r.data.item?.projectId;
       if (pid) api.get(`/internal/projects/${pid}/folders`).then((f) => setFolders(f.data));
     });
@@ -202,6 +202,12 @@ export default function TargetDrawer({
         <div className="text-sm text-steel-700 bg-steel-50 border border-steel-200 rounded p-3">
           <div className="font-medium text-steel-900">{it.requirement.description}</div>
           <div className="text-xs text-steel-600 mt-1">Base legal: {it.requirement.legalRef || '—'} · Verificación: {it.requirement.evidenceType === 'in_situ' ? 'en campo (evidencia fotográfica / registro)' : 'documental'}</div>
+          {data.ruleText && <div className="text-xs text-steel-600 mt-1">{data.ruleText}{it.requirement.applicabilityNote ? ` — ${it.requirement.applicabilityNote}` : ''}</div>}
+        </div>
+      )}
+      {row.status === 'no_aplica' && row.naReason && (
+        <div className="text-sm rounded p-3 border bg-steel-50 border-steel-200 text-steel-700">
+          <b>No aplica:</b> {row.naReason.replace(/^No aplica:?\s*/, '')} No genera pendientes ni alertas.
         </div>
       )}
       {row.review && (
@@ -339,7 +345,7 @@ export default function TargetDrawer({
       {/* Configuración del requisito AM 196 */}
       {it && data.canEdit && (
         <div className="border border-steel-200 rounded-lg p-4 space-y-3">
-          <h3 className="font-semibold text-steel-900">Responsable y ubicación en OneDrive</h3>
+          <h3 className="font-semibold text-steel-900">Responsable, aplicabilidad y ubicación en OneDrive</h3>
           <div className="grid md:grid-cols-2 gap-3">
             <label className="text-xs text-steel-600">
               Responsable de mantenerlo actualizado
@@ -365,7 +371,15 @@ export default function TargetDrawer({
               </datalist>
             </label>
           </div>
-          <textarea className={inputCls} rows={2} placeholder="Notas" value={cfg.notes} onChange={(e) => setCfg({ ...cfg, notes: e.target.value })} />
+          <label className="block text-xs text-steel-600">
+            Aplicabilidad
+            <select className={inputCls} value={cfg.applicabilityOverride} onChange={(e) => setCfg({ ...cfg, applicabilityOverride: e.target.value })}>
+              <option value="">Automática (según el perfil de la obra)</option>
+              <option value="aplica">Aplica siempre en esta obra</option>
+              <option value="no_aplica">No aplica en esta obra</option>
+            </select>
+          </label>
+          <textarea className={inputCls} rows={2} placeholder="Notas (ej. motivo por el que no aplica)" value={cfg.notes} onChange={(e) => setCfg({ ...cfg, notes: e.target.value })} />
           <button className={btnSecondary} onClick={saveCfg}>
             Guardar
           </button>

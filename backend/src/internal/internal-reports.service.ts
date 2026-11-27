@@ -51,6 +51,8 @@ function computeStats(list: ActivityInstance[], today: string): Stats {
     else if (i.status === 'no_aplica') s.noAplica++;
   }
   // % = ejecutadas / actividades ya exigibles (vencidas + incompletas fuera de plazo + ejecutadas)
+  // "No aplica" no se cuenta como actividad programada
+  s.total -= s.noAplica;
   s.pct = evaluable ? Math.round((s.ejecutadas / evaluable) * 1000) / 10 : null;
   return s;
 }
@@ -259,6 +261,7 @@ export class InternalReportsService {
     // Resumen de gestión: actividades ejecutadas por tipo
     const byTemplate = new Map<string, { name: string; ejecutadas: number; total: number }>();
     for (const i of instances) {
+      if (i.status === 'no_aplica') continue;
       const k = i.template?.code || i.templateId;
       const e = byTemplate.get(k) || { name: i.template?.name || k, ejecutadas: 0, total: 0 };
       e.total++;

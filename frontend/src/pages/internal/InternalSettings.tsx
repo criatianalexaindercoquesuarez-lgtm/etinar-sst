@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Send, Download, Save, Plus } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS } from './shared';
+import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS, OBRA_FLAGS } from './shared';
 
 export default function InternalSettings() {
   const { user } = useAuth();
@@ -363,7 +363,10 @@ function TemplatesEditor({ canEdit }: { canEdit: boolean }) {
               <td className="py-1.5 text-xs">{DISCIPLINE_LABELS[t.discipline]}</td>
               <td className="py-1.5 text-xs">{FREQ_LABELS[t.frequency]}</td>
               <td className="py-1.5 text-center text-xs">{t.graceDays} d</td>
-              <td className="py-1.5 text-xs text-steel-600">{t.keywords}</td>
+              <td className="py-1.5 text-xs text-steel-600">
+                {t.keywords}
+                {t.requiresFlag && <div className="text-steel-400">Solo si la obra tiene: {OBRA_FLAGS[t.requiresFlag]}</div>}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -404,6 +407,17 @@ function TemplatesEditor({ canEdit }: { canEdit: boolean }) {
             </div>
             <input className={inputCls} placeholder="Palabras clave" value={edit.keywords || ''} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} />
             <input className={inputCls} placeholder="Subcarpeta sugerida para cargas (ej. SST/Inspecciones)" value={edit.defaultFolder || ''} onChange={(e) => setEdit({ ...edit, defaultFolder: e.target.value })} />
+            <label className="text-xs text-steel-600 block">
+              Solo aplica si la obra tiene… (si no, queda como NO APLICA)
+              <select className={inputCls} value={edit.requiresFlag || ''} onChange={(e) => setEdit({ ...edit, requiresFlag: e.target.value || null })}>
+                <option value="">Aplica a todas las obras</option>
+                {Object.entries(OBRA_FLAGS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activa
             </label>
@@ -445,6 +459,7 @@ function RequirementsEditor({ canEdit }: { canEdit: boolean }) {
             <th className="text-left py-2">Código</th>
             <th className="text-left py-2">Requisito</th>
             <th className="text-center py-2">Vigencia</th>
+            <th className="text-left py-2">Aplica a</th>
             <th className="text-left py-2">Palabras clave</th>
           </tr>
         </thead>
@@ -457,6 +472,7 @@ function RequirementsEditor({ canEdit }: { canEdit: boolean }) {
                 <div className="text-xs text-steel-400">{r.legalRef}</div>
               </td>
               <td className="py-1.5 text-center text-xs">{r.validityDays ? `${r.validityDays} d` : 'No vence'}</td>
+              <td className="py-1.5 text-xs text-steel-600">{r.ruleText ? r.ruleText.replace('Aplica a: ', '') : 'Todas las obras'}</td>
               <td className="py-1.5 text-xs text-steel-600">{r.keywords}</td>
             </tr>
           ))}
@@ -472,6 +488,55 @@ function RequirementsEditor({ canEdit }: { canEdit: boolean }) {
               <input type="number" className={inputCls} value={edit.validityDays ?? ''} onChange={(e) => setEdit({ ...edit, validityDays: e.target.value === '' ? null : Number(e.target.value) })} />
             </label>
             <input className={inputCls} placeholder="Palabras clave" value={edit.keywords || ''} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} />
+            <div className="border border-steel-200 rounded p-3 space-y-2">
+              <div className="text-sm font-semibold">Aplicabilidad (si la obra no cumple la condición, queda como NO APLICA)</div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-xs text-steel-600">
+                  Desde (trabajadores)
+                  <input type="number" className={inputCls} value={edit.minWorkers ?? ''} onChange={(e) => setEdit({ ...edit, minWorkers: e.target.value === '' ? null : Number(e.target.value) })} />
+                </label>
+                <label className="text-xs text-steel-600">
+                  Hasta (trabajadores)
+                  <input type="number" className={inputCls} value={edit.maxWorkers ?? ''} onChange={(e) => setEdit({ ...edit, maxWorkers: e.target.value === '' ? null : Number(e.target.value) })} />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-3 text-sm">
+                <span className="text-xs text-steel-600">Nivel de riesgo:</span>
+                {['bajo', 'medio', 'alto'].map((lv) => {
+                  const cur = (edit.riskLevels || '').split(',').filter(Boolean);
+                  return (
+                    <label key={lv} className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={cur.includes(lv)}
+                        onChange={(e) => setEdit({ ...edit, riskLevels: (e.target.checked ? [...cur, lv] : cur.filter((x: string) => x !== lv)).join(',') || null })}
+                      />
+                      {lv}
+                    </label>
+                  );
+                })}
+                <span className="text-xs text-steel-400">(ninguno marcado = todos)</span>
+              </div>
+              <label className="text-xs text-steel-600 block">
+                Característica de la obra requerida
+                <select className={inputCls} value={edit.requiresFlag || ''} onChange={(e) => setEdit({ ...edit, requiresFlag: e.target.value || null })}>
+                  <option value="">Ninguna</option>
+                  {Object.entries(OBRA_FLAGS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-steel-600 block">
+                Combinación de condiciones
+                <select className={inputCls} value={edit.ruleMode || 'all'} onChange={(e) => setEdit({ ...edit, ruleMode: e.target.value })}>
+                  <option value="all">Deben cumplirse todas</option>
+                  <option value="any">Basta con una</option>
+                </select>
+              </label>
+              <input className={inputCls} placeholder="Nota (base legal del criterio)" value={edit.applicabilityNote || ''} onChange={(e) => setEdit({ ...edit, applicabilityNote: e.target.value })} />
+            </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activo
             </label>

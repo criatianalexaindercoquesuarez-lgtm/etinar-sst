@@ -19,6 +19,17 @@ export const FREQ_LABELS: Record<string, string> = {
   anual: 'Anual',
 };
 
+export const OBRA_FLAGS: Record<string, string> = {
+  maquinaria: 'Maquinaria pesada / vehículos',
+  grua: 'Grúa',
+  andamios: 'Andamios',
+  sustancias: 'Sustancias químicas o peligrosas',
+  subcontratistas: 'Subcontratistas en obra',
+  electrico: 'Trabajos eléctricos',
+  servicio_externo: 'Servicio externo de seguridad e higiene contratado',
+  campamento_remoto: 'Campamento / obra a más de 2 km de población',
+};
+
 export const PURPOSE_LABELS: Record<string, string> = {
   general: 'Carpeta general de la obra',
   sst: 'Seguridad y Salud (SST)',

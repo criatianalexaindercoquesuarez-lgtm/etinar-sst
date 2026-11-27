@@ -296,6 +296,13 @@ export class ActivityTemplate {
 
   @Column({ type: 'integer', default: 0 })
   sortOrder: number;
+
+  /** Solo aplica si la obra tiene esta característica (ej. "grua"); vacío = siempre */
+  @Column({ type: 'varchar', nullable: true })
+  requiresFlag: string | null;
+
+  @Column({ type: 'integer', default: 0 })
+  rulesVersion: number;
 }
 
 /** Ajuste por obra de una obligación (carpeta exacta, aplica o no, responsable). */
@@ -405,6 +412,10 @@ export class ActivityInstance {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
+  /** Motivo por el que no aplica (característica de la obra) */
+  @Column({ type: 'text', nullable: true })
+  naReason: string | null;
+
   @UpdateDateColumn()
   updatedAt: Date;
 }
@@ -450,6 +461,34 @@ export class Am196Requirement {
 
   @Column({ default: true })
   active: boolean;
+
+  /* ---- Regla de aplicabilidad según el nivel de la obra/empresa ---- */
+  /** Aplica solo desde este número de trabajadores (inclusive) */
+  @Column({ type: 'integer', nullable: true })
+  minWorkers: number | null;
+
+  /** Aplica solo hasta este número de trabajadores (inclusive) */
+  @Column({ type: 'integer', nullable: true })
+  maxWorkers: number | null;
+
+  /** Niveles de riesgo en los que aplica, separados por coma: bajo,medio,alto */
+  @Column({ type: 'varchar', nullable: true })
+  riskLevels: string | null;
+
+  /** Característica de la obra requerida (ver OBRA_FLAGS), ej. "maquinaria" */
+  @Column({ type: 'varchar', nullable: true })
+  requiresFlag: string | null;
+
+  /** all = deben cumplirse todas las condiciones; any = basta una */
+  @Column({ type: 'varchar', default: 'all' })
+  ruleMode: string;
+
+  @Column({ type: 'text', nullable: true })
+  applicabilityNote: string | null;
+
+  /** Versión de reglas sembradas (para actualizar catálogos ya instalados sin pisar ediciones) */
+  @Column({ type: 'integer', default: 0 })
+  rulesVersion: number;
 }
 
 export type Am196Status =
@@ -483,6 +522,14 @@ export class Am196Item {
 
   @Column({ default: true })
   applies: boolean;
+
+  /** null = automático (según perfil de la obra) | aplica | no_aplica */
+  @Column({ type: 'varchar', nullable: true })
+  applicabilityOverride: string | null;
+
+  /** Motivo por el que no aplica (calculado o manual) */
+  @Column({ type: 'text', nullable: true })
+  naReason: string | null;
 
   @Column({ type: 'varchar', nullable: true })
   responsibleStaffId: string | null;
@@ -723,7 +770,47 @@ export class InternalSetting {
   value: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Perfil de la obra (determina qué requisitos aplican)                */
+/* ------------------------------------------------------------------ */
+
+export const OBRA_FLAGS: Record<string, string> = {
+  maquinaria: 'Maquinaria pesada / vehículos',
+  grua: 'Grúa',
+  andamios: 'Andamios',
+  sustancias: 'Sustancias químicas o peligrosas',
+  subcontratistas: 'Subcontratistas en obra',
+  electrico: 'Trabajos eléctricos',
+  servicio_externo: 'Servicio externo de seguridad e higiene contratado',
+  campamento_remoto: 'Campamento / obra a más de 2 km de población',
+};
+
+@Entity('int_project_profiles')
+export class ProjectProfile {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ name: 'project_id', unique: true })
+  projectId: string;
+
+  /** Número de trabajadores de la obra (null = sin definir) */
+  @Column({ type: 'integer', nullable: true })
+  workers: number | null;
+
+  /** bajo | medio | alto (null = sin definir) */
+  @Column({ type: 'varchar', nullable: true })
+  riskLevel: string | null;
+
+  /** Características: { grua: true, andamios: false, … }; ausente = sin definir (aplica) */
+  @Column({ type: 'simple-json', nullable: true })
+  flags: Record<string, boolean> | null;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
+}
+
 export const INTERNAL_ENTITIES = [
+  ProjectProfile,
   DriveLink,
   DriveItem,
   InternalStaff,

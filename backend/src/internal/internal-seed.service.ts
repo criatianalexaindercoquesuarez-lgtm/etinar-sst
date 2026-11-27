@@ -3,6 +3,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ActivityTemplate, Am196Requirement } from './internal.entities';
 import { ACTIVITY_SEED, AM196_SEED } from './seed-data';
+import { ACTIVITY_FLAGS, AM196_RULES } from './applicability';
+
+const RULES_VERSION = 1;
 
 /**
  * Carga los catálogos base (actividades por rol y requisitos del AM 196) solo
@@ -38,6 +41,24 @@ export class InternalSeedService implements OnModuleInit {
         }
       }
       if (newR.length) await this.reqRepo.save(newR);
+      // Reglas de aplicabilidad (versión 1): se aplican una sola vez por registro,
+      // también en catálogos ya instalados, sin pisar lo que se edite después.
+      const reqs = await this.reqRepo.find();
+      const reqUpd = reqs.filter((r) => (r.rulesVersion || 0) < RULES_VERSION);
+      for (const r of reqUpd) {
+        const rule = AM196_RULES[r.code];
+        if (rule) Object.assign(r, { ruleMode: 'all', ...rule });
+        r.rulesVersion = RULES_VERSION;
+      }
+      if (reqUpd.length) await this.reqRepo.save(reqUpd);
+      const temps = await this.templatesRepo.find();
+      const tUpd = temps.filter((t) => (t.rulesVersion || 0) < RULES_VERSION);
+      for (const t of tUpd) {
+        if (ACTIVITY_FLAGS[t.code] && !t.requiresFlag) t.requiresFlag = ACTIVITY_FLAGS[t.code];
+        t.rulesVersion = RULES_VERSION;
+      }
+      if (tUpd.length) await this.templatesRepo.save(tUpd);
+
       if (newT.length || newR.length) {
         this.logger.log(`Documentación interna: catálogo inicial cargado (${newT.length} actividades, ${newR.length} requisitos AM 196).`);
       }

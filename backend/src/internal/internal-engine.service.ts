@@ -21,6 +21,8 @@ import {
 import { Project } from '../entities/project.entity';
 import { StoredFile } from '../entities/stored-file.entity';
 import { DriveSyncService } from './drive-sync.service';
+import { evaluateRule } from './applicability';
+import { ProjectProfile } from './internal.entities';
 import { OneDriveService } from './onedrive.service';
 import { InternalSettingsService } from './settings.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -75,6 +77,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
     @InjectRepository(InternalAlert) private alertsRepo: Repository<InternalAlert>,
     @InjectRepository(TrackingHistory) private historyRepo: Repository<TrackingHistory>,
     @InjectRepository(StoredFile) private storedRepo: Repository<StoredFile>,
+    @InjectRepository(ProjectProfile) private profileRepo: Repository<ProjectProfile>,
     private driveSync: DriveSyncService,
     private onedrive: OneDriveService,
     private settings: InternalSettingsService,
@@ -282,6 +285,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
     for (const projectId of projectIds) {
       const links = await this.linksRepo.find({ where: { projectId } });
+      const profile = await this.profileRepo.findOne({ where: { projectId } });
       const files = await this.itemsRepo.find({ where: { projectId, isFolder: false, removed: false } });
       const configs = new Map((await this.configRepo.find({ where: { projectId } })).map((c) => [c.templateId, c]));
       const instances = await this.instRepo.find({ where: { projectId }, order: { periodStart: 'ASC' } });
@@ -353,7 +357,14 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
           let status: ActivityStatus;
           let completedDate: string | null = null;
-          if (inst.review === 'no_aplica') status = 'no_aplica';
+          // Actividad ligada a una característica que la obra no tiene (ej. grúa)
+          const flagNa = t.requiresFlag ? evaluateRule({ minWorkers: null, maxWorkers: null, riskLevels: null, requiresFlag: t.requiresFlag }, profile) : null;
+          const naReason = inst.review === 'no_aplica' ? 'No aplica (definido por Coordinación SST).' : flagNa && !flagNa.applies ? flagNa.reason : null;
+          if (inst.naReason !== naReason) {
+            inst.naReason = naReason;
+            dirty = true;
+          }
+          if (naReason) status = 'no_aplica';
           else if (inst.review === 'validada') {
             status = 'ejecutada';
             completedDate = dates[Math.max(0, t.minEvidence - 1)] || ecDate(inst.reviewedAt) || today;
@@ -458,6 +469,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
     let changed = 0;
     for (const projectId of projectIds) {
       const links = await this.linksRepo.find({ where: { projectId } });
+      const profile = await this.profileRepo.findOne({ where: { projectId } });
       const files = await this.itemsRepo.find({ where: { projectId, isFolder: false, removed: false } });
       const items = await this.amRepo.find({ where: { projectId } });
       const evidence = await this.evidenceRepo.find({ where: { projectId, targetType: 'am196' } });
@@ -499,14 +511,26 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
         const lastUpdate = item.review === 'validada' && !last ? ecDate(item.reviewedAt) : last;
         const expiresAt = lastUpdate && r.validityDays ? addDays(lastUpdate, r.validityDays) : null;
+        // Aplicabilidad: manual (forzada) o automática según el perfil de la obra.
+        let naReason: string | null = null;
+        if (item.applicabilityOverride === 'no_aplica' || !item.applies || item.review === 'no_aplica') {
+          naReason = item.reviewComment && item.review === 'no_aplica' ? `No aplica (definido por Coordinación SST): ${item.reviewComment}` : 'No aplica (definido por Coordinación SST).';
+        } else if (item.applicabilityOverride !== 'aplica') {
+          const ap = evaluateRule(r, profile);
+          if (!ap.applies) naReason = ap.reason;
+        }
         let status: Am196Status;
-        if (!item.applies || item.review === 'no_aplica') status = 'no_aplica';
+        if (naReason) status = 'no_aplica';
         else if (item.review === 'observada') status = 'observado';
         else if (!count && item.review !== 'validada') status = 'faltante';
         else if (expiresAt && today > expiresAt) status = 'vencido';
         else if (expiresAt && diffDays(expiresAt, today) <= Math.min(30, Math.ceil((r.validityDays || 0) / 4))) status = 'por_actualizar';
         else status = 'cumple';
 
+        if (item.naReason !== naReason) {
+          item.naReason = naReason;
+          dirty = true;
+        }
         if (dirty || item.status !== status || item.evidenceCount !== count || item.lastUpdateDate !== lastUpdate || item.expiresAt !== expiresAt) {
           if (item.status !== status) {
             await this.history(projectId, 'am196', item.id, 'CAMBIO_ESTADO', item.status, status, `${r.code} — ${r.description.slice(0, 80)}`, 'sistema');

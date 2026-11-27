@@ -90,6 +90,12 @@ export class InternalController {
     return this.svc.projectDetail(req.user, id);
   }
 
+  @Put('projects/:id/profile')
+  @Roles(...EDITORS)
+  saveProfile(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    return this.svc.saveProfile(req.user, id, body);
+  }
+
   @Post('projects/:id/links')
   @Roles(...EDITORS)
   addLink(@Req() req: any, @Param('id') id: string, @Body() body: any) {

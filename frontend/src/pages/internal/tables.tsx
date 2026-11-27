@@ -141,6 +141,11 @@ export function Am196Table({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-3">
+      {!data.profileComplete && (
+        <div className="bg-amarillo-100 border border-amarillo-600/30 text-amarillo-600 text-sm rounded p-3">
+          Completa el <b>Perfil de la obra</b> (número de trabajadores, nivel de riesgo y características) para que el sistema marque como <b>NO APLICA</b> los requisitos que no corresponden. Mientras tanto, se exigen todos.
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 text-xs">
         {[
           ['', `Todos (${data.items.length})`],
@@ -189,6 +194,7 @@ export function Am196Table({ projectId }: { projectId: string }) {
                     <div className="text-xs text-steel-400">
                       {i.requirement.legalRef}
                       {i.requirement.evidenceType === 'in_situ' ? ' · verificación en campo' : ''}
+                      {i.ruleText ? ` · ${i.ruleText}` : ''}
                     </div>
                   </td>
                   <td className="px-4 py-2 text-xs text-steel-700">{staff?.fullName || i.responsibleName || <span className="text-steel-400">—</span>}</td>
@@ -197,6 +203,7 @@ export function Am196Table({ projectId }: { projectId: string }) {
                   <td className="px-4 py-2 text-center">{i.evidenceCount}</td>
                   <td className="px-4 py-2">
                     <AmStatus status={i.status} />
+                    {i.status === 'no_aplica' && i.naReason && <div className="text-[11px] text-steel-400 mt-1 max-w-56">{i.naReason}</div>}
                   </td>
                 </tr>
               );

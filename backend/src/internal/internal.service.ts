@@ -23,7 +23,10 @@ import {
   ProjectActivityConfig,
   StaffAssignment,
   TrackingHistory,
+  ProjectProfile,
+  OBRA_FLAGS,
 } from './internal.entities';
+import { describeRule, hasRule } from './applicability';
 import { Project } from '../entities/project.entity';
 import { User, UserRole } from '../entities/user.entity';
 import { StoredFile } from '../entities/stored-file.entity';
@@ -61,6 +64,8 @@ function stats(list: { status: string; dueDate: string; late?: boolean }[], toda
     } else if (i.status === 'pendiente') s.pendientes++;
     else s.noAplica++;
   }
+  // "No aplica" no se cuenta como actividad programada
+  s.total -= s.noAplica;
   s.pct = ev ? Math.round((s.ejecutadas / ev) * 1000) / 10 : null;
   return s;
 }
@@ -93,6 +98,7 @@ export class InternalService {
     @InjectRepository(InternalAlert) private alertsRepo: Repository<InternalAlert>,
     @InjectRepository(TrackingHistory) private historyRepo: Repository<TrackingHistory>,
     @InjectRepository(StoredFile) private storedRepo: Repository<StoredFile>,
+    @InjectRepository(ProjectProfile) private profileRepo: Repository<ProjectProfile>,
     private userProjects: UserProjectsService,
     private audit: AuditService,
     private onedrive: OneDriveService,
@@ -208,7 +214,39 @@ export class InternalService {
       am196: amStats(ams),
       fileCount,
       alerts: await this.alertsRepo.find({ where: { projectId, resolved: false }, order: { createdAt: 'DESC' }, take: 50 }),
+      profile: (await this.profileRepo.findOne({ where: { projectId } })) || { projectId, workers: null, riskLevel: null, flags: {} },
+      obraFlags: OBRA_FLAGS,
     };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Perfil de la obra (aplicabilidad)                                    */
+  /* ------------------------------------------------------------------ */
+
+  async saveProfile(user: any, projectId: string, body: any) {
+    const sc = await this.assertProject(user, projectId);
+    this.assertEdit(sc);
+    let p = await this.profileRepo.findOne({ where: { projectId } });
+    if (!p) p = this.profileRepo.create({ projectId, flags: {} });
+    if ('workers' in body) {
+      const w = body.workers === '' || body.workers === null ? null : Number(body.workers);
+      if (w !== null && (!Number.isInteger(w) || w < 0)) throw new BadRequestException('Número de trabajadores inválido');
+      p.workers = w;
+    }
+    if ('riskLevel' in body) {
+      if (body.riskLevel && !['bajo', 'medio', 'alto'].includes(body.riskLevel)) throw new BadRequestException('Nivel de riesgo inválido');
+      p.riskLevel = body.riskLevel || null;
+    }
+    if (body.flags && typeof body.flags === 'object') {
+      const flags: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(body.flags)) if (k in OBRA_FLAGS && (v === true || v === false)) flags[k] = v;
+      p.flags = flags;
+    }
+    await this.profileRepo.save(p);
+    await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_PROJECT_PROFILE', entityType: 'ProjectProfile', entityId: projectId, details: JSON.stringify({ workers: p.workers, riskLevel: p.riskLevel, flags: p.flags }) });
+    await this.historyRepo.save(this.historyRepo.create({ projectId, targetType: 'project', targetId: projectId, action: 'PERFIL_OBRA', detail: `Trabajadores: ${p.workers ?? '—'} · Riesgo: ${p.riskLevel ?? '—'}`, actor: user.email }));
+    const ev = await this.engine.run({ scan: false, projectId, source: 'perfil' });
+    return { profile: p, evaluation: ev };
   }
 
   /* ------------------------------------------------------------------ */
@@ -453,6 +491,7 @@ export class InternalService {
     if (body.frequency && !FREQS.includes(body.frequency)) throw new BadRequestException('Frecuencia inválida');
     if (body.discipline && !DISCIPLINES.includes(body.discipline)) throw new BadRequestException('Rol inválido');
     for (const k of ['code', 'name', 'description', 'discipline', 'frequency', 'keywords', 'defaultFolder', 'active']) if (k in body) (t as any)[k] = body[k];
+    if ('requiresFlag' in body) t.requiresFlag = body.requiresFlag && body.requiresFlag in OBRA_FLAGS ? body.requiresFlag : null;
     for (const k of ['graceDays', 'minEvidence', 'sortOrder']) if (k in body) (t as any)[k] = Math.max(0, Number(body[k]) || 0);
     if (!t.code || !t.name || !t.discipline || !t.frequency) throw new BadRequestException('Código, nombre, rol y frecuencia son obligatorios');
     t = await this.templatesRepo.save(t);
@@ -733,8 +772,9 @@ export class InternalService {
   /* AM 196                                                               */
   /* ------------------------------------------------------------------ */
 
-  listRequirements() {
-    return this.reqRepo.find({ order: { sortOrder: 'ASC' } });
+  async listRequirements() {
+    const rows = await this.reqRepo.find({ order: { sortOrder: 'ASC' } });
+    return rows.map((r) => ({ ...r, ruleText: hasRule(r) ? describeRule(r) : null }));
   }
 
   async saveRequirement(user: any, id: string, body: any) {
@@ -744,6 +784,11 @@ export class InternalService {
     if (!r) throw new NotFoundException();
     for (const k of ['description', 'legalRef', 'keywords', 'active', 'evidenceType', 'discipline']) if (k in body) (r as any)[k] = body[k];
     if ('validityDays' in body) r.validityDays = body.validityDays === null || body.validityDays === '' ? null : Number(body.validityDays);
+    for (const k of ['minWorkers', 'maxWorkers']) if (k in body) (r as any)[k] = body[k] === null || body[k] === '' ? null : Number(body[k]);
+    if ('riskLevels' in body) r.riskLevels = body.riskLevels || null;
+    if ('requiresFlag' in body) r.requiresFlag = body.requiresFlag && body.requiresFlag in OBRA_FLAGS ? body.requiresFlag : null;
+    if ('ruleMode' in body) r.ruleMode = body.ruleMode === 'any' ? 'any' : 'all';
+    if ('applicabilityNote' in body) r.applicabilityNote = body.applicabilityNote || null;
     await this.reqRepo.save(r);
     await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_AM196_REQ_UPDATE', entityType: 'Am196Requirement', entityId: id, details: JSON.stringify(body).slice(0, 300) });
     await this.engine.run({ scan: false, source: 'configuracion' });
@@ -755,7 +800,16 @@ export class InternalService {
     const items = await this.amRepo.find({ where: { projectId }, relations: { requirement: true } });
     items.sort((a, b) => a.requirement.sortOrder - b.requirement.sortOrder);
     const staff = await this.assignRepo.find({ where: { projectId, active: true }, relations: { staff: true } });
-    return { canEdit: sc.canEdit, items, stats: amStats(items), staff: staff.map((a) => a.staff), links: await this.linksRepo.find({ where: { projectId } }) };
+    const profile = await this.profileRepo.findOne({ where: { projectId } });
+    return {
+      canEdit: sc.canEdit,
+      items: items.map((i) => ({ ...i, ruleText: hasRule(i.requirement) ? describeRule(i.requirement) : null })),
+      stats: amStats(items),
+      staff: staff.map((a) => a.staff),
+      links: await this.linksRepo.find({ where: { projectId } }),
+      profile,
+      profileComplete: Boolean(profile && profile.workers != null && profile.riskLevel),
+    };
   }
 
   async updateAm196Item(user: any, id: string, body: any) {
@@ -764,6 +818,14 @@ export class InternalService {
     const sc = await this.assertProject(user, it.projectId);
     this.assertEdit(sc);
     for (const k of ['applies', 'responsibleStaffId', 'responsibleName', 'folderPath', 'linkId', 'notes']) if (k in body) (it as any)[k] = body[k] === '' ? null : body[k];
+    if ('applicabilityOverride' in body) {
+      const v = body.applicabilityOverride || null;
+      if (v && !['aplica', 'no_aplica'].includes(v)) throw new BadRequestException('Valor inválido (aplica, no_aplica o automático)');
+      it.applicabilityOverride = v;
+      if (v === 'aplica') it.applies = true;
+      if (v === null && it.review === 'no_aplica') it.review = null;
+      if (v === null) it.applies = true;
+    }
     await this.amRepo.save(it);
     await this.historyRepo.save(this.historyRepo.create({ projectId: it.projectId, targetType: 'am196', targetId: id, action: 'CONFIGURACION', detail: JSON.stringify(body).slice(0, 300), actor: user.email }));
     await this.engine.run({ scan: false, projectId: it.projectId, source: 'configuracion' });
@@ -776,6 +838,7 @@ export class InternalService {
     const sc = await this.assertProject(user, it.projectId);
     return {
       item: it,
+      ruleText: hasRule(it.requirement) ? describeRule(it.requirement) : null,
       canEdit: sc.canEdit,
       canUpload: sc.canEdit || Boolean(sc.staffId),
       evidence: await this.evidenceRepo.find({ where: { targetType: 'am196', targetId: id }, order: { fileDate: 'DESC' } }),

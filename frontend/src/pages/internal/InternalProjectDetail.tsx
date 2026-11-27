@@ -21,9 +21,11 @@ import {
 } from './shared';
 import { ActivitiesTable, Am196Table } from './tables';
 import LinkFolderModal from './LinkFolderModal';
+import ProjectProfileForm from './ProjectProfileForm';
 
 const TABS = [
   ['resumen', 'Resumen'],
+  ['perfil', 'Perfil de la obra'],
   ['actividades', 'Actividades'],
   ['am196', 'Matriz AM 196'],
   ['onedrive', 'Carpetas OneDrive'],
@@ -83,6 +85,7 @@ export default function InternalProjectDetail() {
       {tab === 'onedrive' && <Links d={d} reload={load} />}
       {tab === 'personal' && <Staff d={d} reload={load} />}
       {tab === 'config' && <ActivityConfig projectId={id!} d={d} />}
+      {tab === 'perfil' && <ProjectProfileForm d={d} reload={load} />}
     </div>
   );
 }
