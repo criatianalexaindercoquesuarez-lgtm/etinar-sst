@@ -23,7 +23,13 @@ import {
   ProjectActivityConfig,
   StaffAssignment,
   TrackingHistory,
+  ProjectProfile,
+  OBRA_FLAGS,
+  CONTROL_PROGRAMS,
+  DEFAULT_PROGRAM,
 } from './internal.entities';
+import { describeRule, hasRule, inProgram, CUMPLIMIENTO_ORDER } from './applicability';
+import * as ExcelJS from 'exceljs';
 import { Project } from '../entities/project.entity';
 import { User, UserRole } from '../entities/user.entity';
 import { StoredFile } from '../entities/stored-file.entity';
@@ -42,7 +48,7 @@ export interface InternalScope {
   role: string;
 }
 
-const FREQS = ['semanal', 'quincenal', 'mensual', 'trimestral', 'semestral', 'anual'];
+const FREQS = ['diaria', 'semanal', 'quincenal', 'mensual', 'trimestral', 'semestral', 'anual'];
 
 function stats(list: { status: string; dueDate: string; late?: boolean }[], today: string) {
   const s = { total: list.length, ejecutadas: 0, pendientes: 0, incompletas: 0, vencidas: 0, tarde: 0, noAplica: 0, pct: null as number | null };
@@ -61,6 +67,8 @@ function stats(list: { status: string; dueDate: string; late?: boolean }[], toda
     } else if (i.status === 'pendiente') s.pendientes++;
     else s.noAplica++;
   }
+  // "No aplica" no se cuenta como actividad programada
+  s.total -= s.noAplica;
   s.pct = ev ? Math.round((s.ejecutadas / ev) * 1000) / 10 : null;
   return s;
 }
@@ -93,6 +101,7 @@ export class InternalService {
     @InjectRepository(InternalAlert) private alertsRepo: Repository<InternalAlert>,
     @InjectRepository(TrackingHistory) private historyRepo: Repository<TrackingHistory>,
     @InjectRepository(StoredFile) private storedRepo: Repository<StoredFile>,
+    @InjectRepository(ProjectProfile) private profileRepo: Repository<ProjectProfile>,
     private userProjects: UserProjectsService,
     private audit: AuditService,
     private onedrive: OneDriveService,
@@ -208,7 +217,178 @@ export class InternalService {
       am196: amStats(ams),
       fileCount,
       alerts: await this.alertsRepo.find({ where: { projectId, resolved: false }, order: { createdAt: 'DESC' }, take: 50 }),
+      profile: (await this.profileRepo.findOne({ where: { projectId } })) || { projectId, workers: null, riskLevel: null, flags: {} },
+      obraFlags: OBRA_FLAGS,
+      programs: CONTROL_PROGRAMS,
     };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Cumplimiento por carpeta (cuadro del programa de control × meses)    */
+  /* ------------------------------------------------------------------ */
+
+  async folderMatrix(user: any, projectId: string, yearQ?: string) {
+    await this.assertProject(user, projectId);
+    const today = ecToday();
+    const year = Number(yearQ) || Number(today.slice(0, 4));
+    const profile = await this.profileRepo.findOne({ where: { projectId } });
+    const program = profile?.program || DEFAULT_PROGRAM;
+    const templates = (await this.templatesRepo.find({ where: { discipline: 'sst', active: true } })).filter((t) => inProgram(t.programs, program));
+    const order = (code: string, i: number) => (program === 'cumplimiento' ? CUMPLIMIENTO_ORDER[code] ?? 100 + i : Number(code.replace(/\D/g, '')) || 100 + i);
+    templates.sort((a, b) => order(a.code, 0) - order(b.code, 0));
+    const insts = templates.length
+      ? await this.instRepo.find({
+          where: { projectId, templateId: In(templates.map((t) => t.id)), periodEnd: MoreThanOrEqual(`${year}-01-01`), periodStart: LessThanOrEqual(`${year}-12-31`) },
+        })
+      : [];
+    const lastMonth = year < Number(today.slice(0, 4)) ? 12 : year > Number(today.slice(0, 4)) ? 0 : Number(today.slice(5, 7));
+    const SHORT = ['diaria', 'semanal', 'quincenal', 'mensual'];
+
+    const cellOf = (list: ActivityInstance[]) => {
+      const c = { total: 0, ejecutadas: 0, pendientes: 0, incumplidas: 0, noAplica: 0, ids: list.map((i) => i.id), status: 'vacio' as string };
+      for (const i of list) {
+        if (i.status === 'no_aplica') c.noAplica++;
+        else {
+          c.total++;
+          if (i.status === 'ejecutada') c.ejecutadas++;
+          else if (i.status === 'vencida' || (i.status === 'incompleta' && today > i.dueDate)) c.incumplidas++;
+          else c.pendientes++;
+        }
+      }
+      if (!c.total) c.status = c.noAplica ? 'no_aplica' : 'vacio';
+      else if (c.ejecutadas === c.total) c.status = 'cumple';
+      else if (c.incumplidas && c.ejecutadas) c.status = 'parcial';
+      else if (c.incumplidas) c.status = 'incumple';
+      else c.status = 'pendiente';
+      return c;
+    };
+
+    const rows = templates.map((t, idx) => {
+      const mine = insts.filter((i) => i.templateId === t.id);
+      const months = Array.from({ length: 12 }, (_, m) => {
+        const mm = String(m + 1).padStart(2, '0');
+        const mStart = `${year}-${mm}-01`;
+        const mEnd = `${year}-${mm}-31`;
+        if (m + 1 > lastMonth) return cellOf([]);
+        const list = SHORT.includes(t.frequency)
+          ? mine.filter((i) => i.periodEnd.slice(0, 7) === `${year}-${mm}`)
+          : mine.filter((i) => i.periodStart <= mEnd && i.periodEnd >= mStart);
+        return cellOf(list);
+      });
+      const all = cellOf(mine);
+      const evaluable = all.ejecutadas + all.incumplidas;
+      return {
+        n: program === 'cumplimiento' ? CUMPLIMIENTO_ORDER[t.code] ?? idx + 1 : idx + 1,
+        templateId: t.id,
+        code: t.code,
+        name: t.name,
+        frequency: t.frequency,
+        description: t.description,
+        months,
+        total: all,
+        pct: evaluable ? Math.round((all.ejecutadas / evaluable) * 1000) / 10 : null,
+      };
+    });
+    const tot = rows.reduce(
+      (a, r) => ({ ej: a.ej + r.total.ejecutadas, inc: a.inc + r.total.incumplidas, pend: a.pend + r.total.pendientes }),
+      { ej: 0, inc: 0, pend: 0 },
+    );
+    const monthPct = Array.from({ length: 12 }, (_, m) => {
+      let ej = 0;
+      let ev = 0;
+      for (const r of rows) {
+        ej += r.months[m].ejecutadas;
+        ev += r.months[m].ejecutadas + r.months[m].incumplidas;
+      }
+      return ev ? Math.round((ej / ev) * 1000) / 10 : null;
+    });
+    return {
+      year,
+      program,
+      programLabel: CONTROL_PROGRAMS[program],
+      programs: CONTROL_PROGRAMS,
+      controlPath: profile?.controlPath || null,
+      rows,
+      monthPct,
+      totals: { ejecutadas: tot.ej, incumplidas: tot.inc, pendientes: tot.pend, pct: tot.ej + tot.inc ? Math.round((tot.ej / (tot.ej + tot.inc)) * 1000) / 10 : null },
+    };
+  }
+
+  async folderMatrixExcel(user: any, projectId: string, yearQ?: string): Promise<{ buffer: Buffer; name: string }> {
+    const m = await this.folderMatrix(user, projectId, yearQ);
+    const p = await this.projectsRepo.findOne({ where: { id: projectId } });
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(`Cumplimiento ${m.year}`);
+    const MES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    ws.addRow([`${p?.code} · ${p?.name} — ${m.programLabel} — ${m.year}`]).font = { bold: true, size: 13 };
+    ws.addRow([`Generado ${ecToday()} con evidencias reales de OneDrive. ✓ cumple · ✗ no cumple · ½ parcial · … pendiente · N/A no aplica`]);
+    const head = ws.addRow(['N', 'Carpeta', 'Frecuencia', ...MES, '% cumplimiento']);
+    head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF16202C' } };
+    const SYM: Record<string, string> = { cumple: '✓', incumple: '✗', parcial: '½', pendiente: '…', no_aplica: 'N/A', vacio: '' };
+    const COL: Record<string, string> = { cumple: 'FFDCFCE7', incumple: 'FFFEE2E2', parcial: 'FFFEF3C7', pendiente: 'FFF5F7F9', no_aplica: 'FFE5E7EB' };
+    for (const r of m.rows) {
+      const row = ws.addRow([
+        r.n,
+        r.name,
+        r.frequency,
+        ...r.months.map((c) => (c.total > 1 && c.status !== 'vacio' ? `${SYM[c.status]} ${c.ejecutadas}/${c.total}` : SYM[c.status])),
+        r.pct === null ? '—' : r.pct / 100,
+      ]);
+      r.months.forEach((c, i) => {
+        if (COL[c.status]) row.getCell(4 + i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COL[c.status] } };
+        row.getCell(4 + i).alignment = { horizontal: 'center' };
+      });
+      row.getCell(16).numFmt = '0.0%';
+    }
+    const tr = ws.addRow(['', 'CUMPLIMIENTO DEL MES', '', ...m.monthPct.map((v) => (v === null ? '' : v / 100)), m.totals.pct === null ? '' : m.totals.pct / 100]);
+    tr.font = { bold: true };
+    for (let i = 4; i <= 16; i++) tr.getCell(i).numFmt = '0.0%';
+    ws.columns = [{ width: 5 }, { width: 50 }, { width: 12 }, ...MES.map(() => ({ width: 8 })), { width: 15 }];
+    return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), name: `cumplimiento-${p?.code}-${m.year}.xlsx` };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Perfil de la obra (aplicabilidad)                                    */
+  /* ------------------------------------------------------------------ */
+
+  async saveProfile(user: any, projectId: string, body: any) {
+    const sc = await this.assertProject(user, projectId);
+    this.assertEdit(sc);
+    let p = await this.profileRepo.findOne({ where: { projectId } });
+    if (!p) p = this.profileRepo.create({ projectId, flags: {} });
+    if ('workers' in body) {
+      const w = body.workers === '' || body.workers === null ? null : Number(body.workers);
+      if (w !== null && (!Number.isInteger(w) || w < 0)) throw new BadRequestException('Número de trabajadores inválido');
+      p.workers = w;
+    }
+    if ('riskLevel' in body) {
+      if (body.riskLevel && !['bajo', 'medio', 'alto'].includes(body.riskLevel)) throw new BadRequestException('Nivel de riesgo inválido');
+      p.riskLevel = body.riskLevel || null;
+    }
+    if ('controlPath' in body) {
+      const path = String(body.controlPath || '').replace(/^\/+|\/+$/g, '');
+      p.controlPath = path || null;
+      p.controlLinkId = path ? body.controlLinkId || null : null;
+      if (path) {
+        const exists = await this.itemsRepo.findOne({ where: { projectId, isFolder: true, path, ...(p.controlLinkId ? { linkId: p.controlLinkId } : {}) } });
+        if (!exists) throw new BadRequestException(`No se encontró la carpeta "${path}" en las carpetas vinculadas de la obra. Pulsa "Sincronizar ahora" y vuelve a intentar.`);
+      }
+    }
+    if ('program' in body) {
+      if (body.program && !(body.program in CONTROL_PROGRAMS)) throw new BadRequestException('Programa de control inválido');
+      p.program = body.program || null;
+    }
+    if (body.flags && typeof body.flags === 'object') {
+      const flags: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(body.flags)) if (k in OBRA_FLAGS && (v === true || v === false)) flags[k] = v;
+      p.flags = flags;
+    }
+    await this.profileRepo.save(p);
+    await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_PROJECT_PROFILE', entityType: 'ProjectProfile', entityId: projectId, details: JSON.stringify({ workers: p.workers, riskLevel: p.riskLevel, flags: p.flags }) });
+    await this.historyRepo.save(this.historyRepo.create({ projectId, targetType: 'project', targetId: projectId, action: 'PERFIL_OBRA', detail: `Trabajadores: ${p.workers ?? '—'} · Riesgo: ${p.riskLevel ?? '—'}`, actor: user.email }));
+    const ev = await this.engine.run({ scan: false, projectId, source: 'perfil' });
+    return { profile: p, evaluation: ev };
   }
 
   /* ------------------------------------------------------------------ */
@@ -453,6 +633,8 @@ export class InternalService {
     if (body.frequency && !FREQS.includes(body.frequency)) throw new BadRequestException('Frecuencia inválida');
     if (body.discipline && !DISCIPLINES.includes(body.discipline)) throw new BadRequestException('Rol inválido');
     for (const k of ['code', 'name', 'description', 'discipline', 'frequency', 'keywords', 'defaultFolder', 'active']) if (k in body) (t as any)[k] = body[k];
+    if ('requiresFlag' in body) t.requiresFlag = body.requiresFlag && body.requiresFlag in OBRA_FLAGS ? body.requiresFlag : null;
+    if ('programs' in body) t.programs = String(body.programs || '').split(',').filter((x) => x in CONTROL_PROGRAMS).join(',') || null;
     for (const k of ['graceDays', 'minEvidence', 'sortOrder']) if (k in body) (t as any)[k] = Math.max(0, Number(body[k]) || 0);
     if (!t.code || !t.name || !t.discipline || !t.frequency) throw new BadRequestException('Código, nombre, rol y frecuencia son obligatorios');
     t = await this.templatesRepo.save(t);
@@ -733,8 +915,9 @@ export class InternalService {
   /* AM 196                                                               */
   /* ------------------------------------------------------------------ */
 
-  listRequirements() {
-    return this.reqRepo.find({ order: { sortOrder: 'ASC' } });
+  async listRequirements() {
+    const rows = await this.reqRepo.find({ order: { sortOrder: 'ASC' } });
+    return rows.map((r) => ({ ...r, ruleText: hasRule(r) ? describeRule(r) : null }));
   }
 
   async saveRequirement(user: any, id: string, body: any) {
@@ -744,6 +927,11 @@ export class InternalService {
     if (!r) throw new NotFoundException();
     for (const k of ['description', 'legalRef', 'keywords', 'active', 'evidenceType', 'discipline']) if (k in body) (r as any)[k] = body[k];
     if ('validityDays' in body) r.validityDays = body.validityDays === null || body.validityDays === '' ? null : Number(body.validityDays);
+    for (const k of ['minWorkers', 'maxWorkers']) if (k in body) (r as any)[k] = body[k] === null || body[k] === '' ? null : Number(body[k]);
+    if ('riskLevels' in body) r.riskLevels = body.riskLevels || null;
+    if ('requiresFlag' in body) r.requiresFlag = body.requiresFlag && body.requiresFlag in OBRA_FLAGS ? body.requiresFlag : null;
+    if ('ruleMode' in body) r.ruleMode = body.ruleMode === 'any' ? 'any' : 'all';
+    if ('applicabilityNote' in body) r.applicabilityNote = body.applicabilityNote || null;
     await this.reqRepo.save(r);
     await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_AM196_REQ_UPDATE', entityType: 'Am196Requirement', entityId: id, details: JSON.stringify(body).slice(0, 300) });
     await this.engine.run({ scan: false, source: 'configuracion' });
@@ -755,7 +943,16 @@ export class InternalService {
     const items = await this.amRepo.find({ where: { projectId }, relations: { requirement: true } });
     items.sort((a, b) => a.requirement.sortOrder - b.requirement.sortOrder);
     const staff = await this.assignRepo.find({ where: { projectId, active: true }, relations: { staff: true } });
-    return { canEdit: sc.canEdit, items, stats: amStats(items), staff: staff.map((a) => a.staff), links: await this.linksRepo.find({ where: { projectId } }) };
+    const profile = await this.profileRepo.findOne({ where: { projectId } });
+    return {
+      canEdit: sc.canEdit,
+      items: items.map((i) => ({ ...i, ruleText: hasRule(i.requirement) ? describeRule(i.requirement) : null })),
+      stats: amStats(items),
+      staff: staff.map((a) => a.staff),
+      links: await this.linksRepo.find({ where: { projectId } }),
+      profile,
+      profileComplete: Boolean(profile && profile.workers != null && profile.riskLevel),
+    };
   }
 
   async updateAm196Item(user: any, id: string, body: any) {
@@ -764,6 +961,14 @@ export class InternalService {
     const sc = await this.assertProject(user, it.projectId);
     this.assertEdit(sc);
     for (const k of ['applies', 'responsibleStaffId', 'responsibleName', 'folderPath', 'linkId', 'notes']) if (k in body) (it as any)[k] = body[k] === '' ? null : body[k];
+    if ('applicabilityOverride' in body) {
+      const v = body.applicabilityOverride || null;
+      if (v && !['aplica', 'no_aplica'].includes(v)) throw new BadRequestException('Valor inválido (aplica, no_aplica o automático)');
+      it.applicabilityOverride = v;
+      if (v === 'aplica') it.applies = true;
+      if (v === null && it.review === 'no_aplica') it.review = null;
+      if (v === null) it.applies = true;
+    }
     await this.amRepo.save(it);
     await this.historyRepo.save(this.historyRepo.create({ projectId: it.projectId, targetType: 'am196', targetId: id, action: 'CONFIGURACION', detail: JSON.stringify(body).slice(0, 300), actor: user.email }));
     await this.engine.run({ scan: false, projectId: it.projectId, source: 'configuracion' });
@@ -776,6 +981,7 @@ export class InternalService {
     const sc = await this.assertProject(user, it.projectId);
     return {
       item: it,
+      ruleText: hasRule(it.requirement) ? describeRule(it.requirement) : null,
       canEdit: sc.canEdit,
       canUpload: sc.canEdit || Boolean(sc.staffId),
       evidence: await this.evidenceRepo.find({ where: { targetType: 'am196', targetId: id }, order: { fileDate: 'DESC' } }),

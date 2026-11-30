@@ -21,6 +21,8 @@ import {
 import { Project } from '../entities/project.entity';
 import { StoredFile } from '../entities/stored-file.entity';
 import { DriveSyncService } from './drive-sync.service';
+import { evaluateRule, inProgram } from './applicability';
+import { CONTROL_PROGRAMS, DEFAULT_PROGRAM, ProjectProfile } from './internal.entities';
 import { OneDriveService } from './onedrive.service';
 import { InternalSettingsService } from './settings.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -75,6 +77,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
     @InjectRepository(InternalAlert) private alertsRepo: Repository<InternalAlert>,
     @InjectRepository(TrackingHistory) private historyRepo: Repository<TrackingHistory>,
     @InjectRepository(StoredFile) private storedRepo: Repository<StoredFile>,
+    @InjectRepository(ProjectProfile) private profileRepo: Repository<ProjectProfile>,
     private driveSync: DriveSyncService,
     private onedrive: OneDriveService,
     private settings: InternalSettingsService,
@@ -176,50 +179,57 @@ export class InternalEngineService implements OnApplicationBootstrap {
   /* 3. Generación de actividades por período                             */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Genera las actividades de cada período:
+   *  - Para cada disciplina con personal asignado en la obra.
+   *  - Para SST, también en obras con carpeta vinculada aunque aún no tengan
+   *    asistente asignado (queda "Sin asignar"): la obligación es de la obra.
+   * Solo las carpetas del programa de control de la obra (GESTIÓN SST 2026 o
+   * CUMPLIMIENTO), desde el inicio del año en curso o del inicio de la obra.
+   */
   async ensureInstances(today: string): Promise<number> {
-    const backfillWeeks = Number(await this.settings.get('backfillWeeks')) || 8;
-    const earliest = addDays(today, -7 * backfillWeeks);
+    const yearStart = `${today.slice(0, 4)}-01-01`;
     const assignments = await this.assignRepo.find({ where: { active: true }, relations: { staff: true } });
     const templates = await this.templatesRepo.find({ where: { active: true } });
     const configs = await this.configRepo.find();
     const cfgKey = (p: string, t: string) => `${p}|${t}`;
     const cfgMap = new Map(configs.map((c) => [cfgKey(c.projectId, c.templateId), c]));
+    const projectIds = await this.internalProjectIds();
+    const projects = new Map((await this.projectsRepo.find()).map((p) => [p.id, p]));
+    const profiles = new Map((await this.profileRepo.find()).map((p) => [p.projectId, p]));
+    const links = await this.linksRepo.find();
 
-    // Por obra y disciplina: asignaciones vigentes
-    const byProjDisc = new Map<string, StaffAssignment[]>();
-    for (const a of assignments) {
-      if (!a.staff?.active) continue;
-      const k = `${a.projectId}|${a.staff.discipline}`;
-      byProjDisc.set(k, [...(byProjDisc.get(k) || []), a]);
-    }
-
-    const existing = await this.instRepo.find({
-      select: { id: true, projectId: true, templateId: true, periodKey: true, staffId: true },
-    });
-    const existingMap = new Map(existing.map((e) => [`${e.projectId}|${e.templateId}|${e.periodKey}`, e]));
+    const existing = await this.instRepo.find({ select: { id: true, projectId: true, templateId: true, periodKey: true } });
+    const existingSet = new Set(existing.map((e) => `${e.projectId}|${e.templateId}|${e.periodKey}`));
     const toCreate: ActivityInstance[] = [];
 
-    for (const [k, list] of byProjDisc) {
-      const [projectId, discipline] = k.split('|');
-      for (const t of templates.filter((x) => x.discipline === discipline)) {
+    for (const projectId of projectIds) {
+      const program = profiles.get(projectId)?.program || DEFAULT_PROGRAM;
+      const projStart = projects.get(projectId)?.startDate || yearStart;
+      const from = projStart > yearStart ? projStart : yearStart;
+      const staff = assignments.filter((a) => a.projectId === projectId && a.staff?.active);
+      const disciplines = new Set(staff.map((a) => a.staff.discipline));
+      if (links.some((l) => l.projectId === projectId && ['sst', 'general'].includes(l.purpose))) disciplines.add('sst');
+
+      for (const t of templates) {
+        if (!disciplines.has(t.discipline)) continue;
+        if (!inProgram(t.programs, program)) continue;
         const cfg = cfgMap.get(cfgKey(projectId, t.id));
         if (cfg && !cfg.enabled) continue;
-        const start = list.map((a) => a.startDate).sort()[0];
-        const from = start > earliest ? start : earliest;
+        const list = staff.filter((a) => a.staff.discipline === t.discipline);
         for (const p of periodsBetween(t.frequency, from, today)) {
           const key = `${projectId}|${t.id}|${p.key}`;
-          if (existingMap.has(key)) continue;
-          // Responsable: el configurado para la obra, o el asistente asignado en ese período.
+          if (existingSet.has(key)) continue;
+          // Responsable: el configurado para la obra, o el asistente asignado en ese período (si hay).
           const resp =
             (cfg?.responsibleStaffId && list.find((a) => a.staffId === cfg.responsibleStaffId)) ||
             list.find((a) => a.startDate <= p.end && (!a.endDate || a.endDate >= p.start)) ||
             null;
-          if (!resp) continue;
           toCreate.push(
             this.instRepo.create({
               templateId: t.id,
               projectId,
-              staffId: resp.staffId,
+              staffId: resp ? resp.staffId : null,
               periodKey: p.key,
               periodStart: p.start,
               periodEnd: p.end,
@@ -227,7 +237,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
               status: 'pendiente',
             }),
           );
-          existingMap.set(key, toCreate[toCreate.length - 1]);
+          existingSet.add(key);
         }
       }
     }
@@ -252,13 +262,31 @@ export class InternalEngineService implements OnApplicationBootstrap {
   private candidates(
     files: DriveItem[],
     links: DriveLink[],
-    opts: { folderPath?: string | null; linkId?: string | null; keywords?: string | null; purposes: string[]; discipline?: string },
+    opts: {
+      folderPath?: string | null;
+      linkId?: string | null;
+      keywords?: string | null;
+      purposes: string[];
+      discipline?: string;
+      /** Carpeta del programa de control (ej. "GESTION SST 2026"): solo se busca dentro de ella */
+      scope?: { linkId: string | null; path: string } | null;
+    },
   ): DriveItem[] {
     if (opts.folderPath) {
       const prefix = norm(opts.folderPath.replace(/^\/+|\/+$/g, '')) + '/';
       return files.filter((f) => (!opts.linkId || f.linkId === opts.linkId) && f.pathNorm.startsWith(prefix));
     }
     if (!opts.keywords) return [];
+    if (opts.scope) {
+      const prefix = norm(opts.scope.path.replace(/^\/+|\/+$/g, '')) + '/';
+      // Las palabras clave se comparan con la ruta DENTRO de la carpeta de control
+      return files.filter(
+        (f) =>
+          (!opts.scope!.linkId || f.linkId === opts.scope!.linkId) &&
+          f.pathNorm.startsWith(prefix) &&
+          matchesKeywords(f.pathNorm.slice(prefix.length), opts.keywords),
+      );
+    }
     const preferred = links.filter((l) => opts.purposes.includes(l.purpose)).map((l) => l.id);
     let pool = preferred.length ? files.filter((f) => preferred.includes(f.linkId)) : files;
     if (opts.discipline) {
@@ -282,6 +310,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
     for (const projectId of projectIds) {
       const links = await this.linksRepo.find({ where: { projectId } });
+      const profile = await this.profileRepo.findOne({ where: { projectId } });
       const files = await this.itemsRepo.find({ where: { projectId, isFolder: false, removed: false } });
       const configs = new Map((await this.configRepo.find({ where: { projectId } })).map((c) => [c.templateId, c]));
       const instances = await this.instRepo.find({ where: { projectId }, order: { periodStart: 'ASC' } });
@@ -305,6 +334,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
           keywords: t.keywords,
           purposes: [t.discipline, 'general'],
           discipline: t.discipline,
+          scope: t.discipline === 'sst' && profile?.controlPath ? { linkId: profile.controlLinkId, path: profile.controlPath } : null,
         })
           .filter((f) => !explicitIds.has(f.id))
           .map((f) => ({ f, d: this.fileDate(f) }))
@@ -353,7 +383,23 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
           let status: ActivityStatus;
           let completedDate: string | null = null;
-          if (inst.review === 'no_aplica') status = 'no_aplica';
+          // Actividad ligada a una característica que la obra no tiene (ej. grúa)
+          const flagNa = t.requiresFlag ? evaluateRule({ minWorkers: null, maxWorkers: null, riskLevels: null, requiresFlag: t.requiresFlag }, profile) : null;
+          const program = profile?.program || DEFAULT_PROGRAM;
+          const outOfProgram = !inProgram(t.programs, program);
+          const naReason =
+            inst.review === 'no_aplica'
+              ? 'No aplica (definido por Coordinación SST).'
+              : outOfProgram
+                ? `No aplica: no forma parte del programa de control de la obra (${CONTROL_PROGRAMS[program] || program}).`
+                : flagNa && !flagNa.applies
+                  ? flagNa.reason
+                  : null;
+          if (inst.naReason !== naReason) {
+            inst.naReason = naReason;
+            dirty = true;
+          }
+          if (naReason) status = 'no_aplica';
           else if (inst.review === 'validada') {
             status = 'ejecutada';
             completedDate = dates[Math.max(0, t.minEvidence - 1)] || ecDate(inst.reviewedAt) || today;
@@ -458,6 +504,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
     let changed = 0;
     for (const projectId of projectIds) {
       const links = await this.linksRepo.find({ where: { projectId } });
+      const profile = await this.profileRepo.findOne({ where: { projectId } });
       const files = await this.itemsRepo.find({ where: { projectId, isFolder: false, removed: false } });
       const items = await this.amRepo.find({ where: { projectId } });
       const evidence = await this.evidenceRepo.find({ where: { projectId, targetType: 'am196' } });
@@ -499,14 +546,26 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
         const lastUpdate = item.review === 'validada' && !last ? ecDate(item.reviewedAt) : last;
         const expiresAt = lastUpdate && r.validityDays ? addDays(lastUpdate, r.validityDays) : null;
+        // Aplicabilidad: manual (forzada) o automática según el perfil de la obra.
+        let naReason: string | null = null;
+        if (item.applicabilityOverride === 'no_aplica' || !item.applies || item.review === 'no_aplica') {
+          naReason = item.reviewComment && item.review === 'no_aplica' ? `No aplica (definido por Coordinación SST): ${item.reviewComment}` : 'No aplica (definido por Coordinación SST).';
+        } else if (item.applicabilityOverride !== 'aplica') {
+          const ap = evaluateRule(r, profile);
+          if (!ap.applies) naReason = ap.reason;
+        }
         let status: Am196Status;
-        if (!item.applies || item.review === 'no_aplica') status = 'no_aplica';
+        if (naReason) status = 'no_aplica';
         else if (item.review === 'observada') status = 'observado';
         else if (!count && item.review !== 'validada') status = 'faltante';
         else if (expiresAt && today > expiresAt) status = 'vencido';
         else if (expiresAt && diffDays(expiresAt, today) <= Math.min(30, Math.ceil((r.validityDays || 0) / 4))) status = 'por_actualizar';
         else status = 'cumple';
 
+        if (item.naReason !== naReason) {
+          item.naReason = naReason;
+          dirty = true;
+        }
         if (dirty || item.status !== status || item.evidenceCount !== count || item.lastUpdateDate !== lastUpdate || item.expiresAt !== expiresAt) {
           if (item.status !== status) {
             await this.history(projectId, 'am196', item.id, 'CAMBIO_ESTADO', item.status, status, `${r.code} — ${r.description.slice(0, 80)}`, 'sistema');
@@ -530,7 +589,8 @@ export class InternalEngineService implements OnApplicationBootstrap {
 
   async syncAlerts(today: string): Promise<InternalAlert[]> {
     const desired = new Map<string, Partial<InternalAlert>>();
-    const since = addDays(today, -180);
+    // Solo alertas de actividades recientes (el histórico se ve en la matriz por carpeta).
+    const since = addDays(today, -45);
 
     const insts = await this.instRepo.find({
       where: { status: In(['vencida', 'incompleta']) },

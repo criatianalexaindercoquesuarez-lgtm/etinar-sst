@@ -11,12 +11,29 @@ export const DISCIPLINE_LABELS: Record<string, string> = {
 export const DISCIPLINE_SHORT: Record<string, string> = { sst: 'SST', ambiente: 'Ambiente', medico: 'Médico', social: 'Social' };
 
 export const FREQ_LABELS: Record<string, string> = {
+  diaria: 'Diaria',
   semanal: 'Semanal',
   quincenal: 'Quincenal',
   mensual: 'Mensual',
   trimestral: 'Trimestral',
   semestral: 'Semestral',
   anual: 'Anual',
+};
+
+export const CONTROL_PROGRAMS: Record<string, string> = {
+  gestion2026: 'GESTIÓN SST 2026 (30 carpetas)',
+  cumplimiento: 'CUMPLIMIENTO (31 carpetas)',
+};
+
+export const OBRA_FLAGS: Record<string, string> = {
+  maquinaria: 'Maquinaria pesada / vehículos',
+  grua: 'Grúa',
+  andamios: 'Andamios',
+  sustancias: 'Sustancias químicas o peligrosas',
+  subcontratistas: 'Subcontratistas en obra',
+  electrico: 'Trabajos eléctricos',
+  servicio_externo: 'Servicio externo de seguridad e higiene contratado',
+  campamento_remoto: 'Campamento / obra a más de 2 km de población',
 };
 
 export const PURPOSE_LABELS: Record<string, string> = {
