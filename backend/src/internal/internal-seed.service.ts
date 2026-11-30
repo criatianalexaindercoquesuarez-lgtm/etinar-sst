@@ -3,9 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ActivityTemplate, Am196Requirement } from './internal.entities';
 import { ACTIVITY_SEED, AM196_SEED } from './seed-data';
-import { ACTIVITY_FLAGS, AM196_RULES } from './applicability';
+import { ACTIVITY_FLAGS, AM196_RULES, programsFor } from './applicability';
 
 const RULES_VERSION = 1;
+const TEMPLATE_VERSION = 2;
 
 /**
  * Carga los catálogos base (actividades por rol y requisitos del AM 196) solo
@@ -23,9 +24,9 @@ export class InternalSeedService implements OnModuleInit {
   async onModuleInit() {
     try {
       const existingT = new Set((await this.templatesRepo.find({ select: { code: true } })).map((t) => t.code));
-      const newT = ACTIVITY_SEED.filter((a) => !existingT.has(a.code)).map((a, i) =>
-        this.templatesRepo.create({ ...a, sortOrder: i, active: true }),
-      );
+      const newT = ACTIVITY_SEED.map((a, i) => ({ a, i }))
+        .filter(({ a }) => !existingT.has(a.code))
+        .map(({ a, i }) => this.templatesRepo.create({ ...a, sortOrder: i, active: true, programs: programsFor(a.code), requiresFlag: ACTIVITY_FLAGS[a.code] || null, rulesVersion: TEMPLATE_VERSION }));
       if (newT.length) await this.templatesRepo.save(newT);
 
       const existingR = new Set((await this.reqRepo.find({ select: { code: true } })).map((r) => r.code));
@@ -52,10 +53,12 @@ export class InternalSeedService implements OnModuleInit {
       }
       if (reqUpd.length) await this.reqRepo.save(reqUpd);
       const temps = await this.templatesRepo.find();
-      const tUpd = temps.filter((t) => (t.rulesVersion || 0) < RULES_VERSION);
+      const tUpd = temps.filter((t) => (t.rulesVersion || 0) < TEMPLATE_VERSION);
       for (const t of tUpd) {
-        if (ACTIVITY_FLAGS[t.code] && !t.requiresFlag) t.requiresFlag = ACTIVITY_FLAGS[t.code];
-        t.rulesVersion = RULES_VERSION;
+        if ((t.rulesVersion || 0) < 1 && ACTIVITY_FLAGS[t.code] && !t.requiresFlag) t.requiresFlag = ACTIVITY_FLAGS[t.code];
+        // v2: programas de control (GESTIÓN SST 2026 / CUMPLIMIENTO)
+        if (!t.programs) t.programs = programsFor(t.code);
+        t.rulesVersion = TEMPLATE_VERSION;
       }
       if (tUpd.length) await this.templatesRepo.save(tUpd);
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Card, btnPrimary, errMsg, inputCls } from './shared';
@@ -12,6 +12,13 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
   const p = d.profile || {};
   const [workers, setWorkers] = useState<string>(p.workers ?? '');
   const [risk, setRisk] = useState<string>(p.riskLevel || '');
+  const [program, setProgram] = useState<string>(p.program || 'gestion2026');
+  const [control, setControl] = useState<string>(p.controlPath ? `${p.controlLinkId || ''}|${p.controlPath}` : '');
+  const [folders, setFolders] = useState<{ linkId: string; path: string }[]>([]);
+  useEffect(() => {
+    api.get(`/internal/projects/${d.project.id}/folders`).then((r) => setFolders(r.data.filter((f: any) => f.path.split('/').length <= 3)));
+  }, [d.project.id]);
+  const linkName = (id: string) => d.links.find((l: any) => l.id === id)?.label || d.links.find((l: any) => l.id === id)?.folderName || '';
   const [flags, setFlags] = useState<Record<string, boolean | undefined>>(p.flags || {});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -22,7 +29,7 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
     try {
       const clean: Record<string, boolean> = {};
       for (const [k, v] of Object.entries(flags)) if (v === true || v === false) clean[k] = v;
-      const { data } = await api.put(`/internal/projects/${d.project.id}/profile`, { workers: workers === '' ? null : Number(workers), riskLevel: risk || null, flags: clean });
+      const { data } = await api.put(`/internal/projects/${d.project.id}/profile`, { workers: workers === '' ? null : Number(workers), riskLevel: risk || null, flags: clean, program, controlLinkId: control.split('|')[0] || null, controlPath: control ? control.split('|').slice(1).join('|') : null });
       const na = data.evaluation?.am196?.no_aplica ?? 0;
       setMsg({ ok: true, text: `✓ Guardado. Matriz recalculada: ${na} requisito(s) AM 196 no aplican a esta obra.` });
       reload();
@@ -41,6 +48,30 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
         Con estos datos el sistema decide qué requisitos del AM 196 y qué actividades corresponden a la obra. Lo que no corresponde se registra como <b>NO APLICA</b>: no genera pendientes ni alertas y no baja el porcentaje de cumplimiento. Mientras un dato esté "sin definir", el requisito se sigue exigiendo.
       </p>
       {!d.canEdit && <p className="text-xs text-amarillo-600 mb-3">Solo Administración o Coordinación SST pueden modificar el perfil.</p>}
+      <label className="block text-xs text-steel-600 max-w-2xl mb-4">
+        Programa de control documental (cuadro de carpetas que se exige en esta obra)
+        <select className={inputCls} disabled={!d.canEdit} value={program} onChange={(e) => setProgram(e.target.value)}>
+          {Object.entries(d.programs || {}).map(([k, v]: any) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block text-xs text-steel-600 max-w-2xl mb-4">
+        Subcarpeta donde se lleva este programa (ej. "GESTION SST 2026")
+        <select className={inputCls} disabled={!d.canEdit} value={control} onChange={(e) => setControl(e.target.value)}>
+          <option value="">Toda la carpeta vinculada (buscar en todas las subcarpetas)</option>
+          {folders.map((f) => (
+            <option key={f.linkId + f.path} value={`${f.linkId}|${f.path}`}>
+              {linkName(f.linkId)} / {f.path}
+            </option>
+          ))}
+        </select>
+        <span className="block text-steel-400 mt-1">
+          El cuadro de cumplimiento se calcula solo con lo que está dentro de esta subcarpeta. El resto de la carpeta principal (horas hombre, AM 196, otros años) se sigue leyendo para trazabilidad y explorador.
+        </span>
+      </label>
       <div className="grid md:grid-cols-2 gap-4 max-w-2xl">
         <label className="text-xs text-steel-600">
           Número de trabajadores de la obra

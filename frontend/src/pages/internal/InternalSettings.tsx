@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Send, Download, Save, Plus } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS, OBRA_FLAGS } from './shared';
+import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS, OBRA_FLAGS, CONTROL_PROGRAMS } from './shared';
 
 export default function InternalSettings() {
   const { user } = useAuth();
@@ -407,6 +407,19 @@ function TemplatesEditor({ canEdit }: { canEdit: boolean }) {
             </div>
             <input className={inputCls} placeholder="Palabras clave" value={edit.keywords || ''} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} />
             <input className={inputCls} placeholder="Subcarpeta sugerida para cargas (ej. SST/Inspecciones)" value={edit.defaultFolder || ''} onChange={(e) => setEdit({ ...edit, defaultFolder: e.target.value })} />
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="text-xs text-steel-600">Programas de control:</span>
+              {Object.entries(CONTROL_PROGRAMS).map(([k, v]) => {
+                const cur = (edit.programs || '').split(',').filter(Boolean);
+                return (
+                  <label key={k} className="flex items-center gap-1">
+                    <input type="checkbox" checked={cur.includes(k)} onChange={(e) => setEdit({ ...edit, programs: (e.target.checked ? [...cur, k] : cur.filter((x: string) => x !== k)).join(',') || null })} />
+                    {v}
+                  </label>
+                );
+              })}
+              <span className="text-xs text-steel-400">(ninguno = todos)</span>
+            </div>
             <label className="text-xs text-steel-600 block">
               Solo aplica si la obra tiene… (si no, queda como NO APLICA)
               <select className={inputCls} value={edit.requiresFlag || ''} onChange={(e) => setEdit({ ...edit, requiresFlag: e.target.value || null })}>

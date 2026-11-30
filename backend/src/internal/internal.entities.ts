@@ -34,6 +34,7 @@ export const DISCIPLINE_LABELS: Record<Discipline, string> = {
 };
 
 export type Frequency =
+  | 'diaria'
   | 'semanal'
   | 'quincenal'
   | 'mensual'
@@ -300,6 +301,10 @@ export class ActivityTemplate {
   /** Solo aplica si la obra tiene esta característica (ej. "grua"); vacío = siempre */
   @Column({ type: 'varchar', nullable: true })
   requiresFlag: string | null;
+
+  /** Programas de control en los que está esta carpeta (coma), ej. "gestion2026,cumplimiento"; vacío = todos */
+  @Column({ type: 'varchar', nullable: true })
+  programs: string | null;
 
   @Column({ type: 'integer', default: 0 })
   rulesVersion: number;
@@ -785,6 +790,13 @@ export const OBRA_FLAGS: Record<string, string> = {
   campamento_remoto: 'Campamento / obra a más de 2 km de población',
 };
 
+/** Programas de control (cuadros de carpetas con su frecuencia) que usa ETINAR. */
+export const CONTROL_PROGRAMS: Record<string, string> = {
+  gestion2026: 'GESTIÓN SST 2026 (30 carpetas)',
+  cumplimiento: 'CUMPLIMIENTO (31 carpetas)',
+};
+export const DEFAULT_PROGRAM = 'gestion2026';
+
 @Entity('int_project_profiles')
 export class ProjectProfile {
   @PrimaryGeneratedColumn('uuid')
@@ -804,6 +816,21 @@ export class ProjectProfile {
   /** Características: { grua: true, andamios: false, … }; ausente = sin definir (aplica) */
   @Column({ type: 'simple-json', nullable: true })
   flags: Record<string, boolean> | null;
+
+  /** Programa de control documental de la obra (ver CONTROL_PROGRAMS); null = GESTIÓN SST 2026 */
+  @Column({ type: 'varchar', nullable: true })
+  program: string | null;
+
+  /**
+   * Subcarpeta donde se lleva el programa de control (ej. "GESTION SST 2026"),
+   * dentro de la carpeta principal vinculada. El resto de la carpeta principal
+   * (horas hombre, AM 196, etc.) se sigue leyendo para trazabilidad.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  controlLinkId: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  controlPath: string | null;
 
   @UpdateDateColumn()
   updatedAt: Date;

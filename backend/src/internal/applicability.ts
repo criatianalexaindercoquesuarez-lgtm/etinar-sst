@@ -135,3 +135,30 @@ export const ACTIVITY_FLAGS: Record<string, string> = {
   'SST-19': 'sustancias',
   'SST-30': 'sustancias',
 };
+
+/**
+ * Carpetas de cada programa de control (versión 2).
+ *  - gestion2026: documento "GESTIÓN SST 2026" (30 carpetas)
+ *  - cumplimiento: cuadro "CUMPLIMIENTO" (31 carpetas)
+ */
+const GESTION_2026 = Array.from({ length: 30 }, (_, i) => `SST-${String(i + 1).padStart(2, '0')}`);
+const CUMPLIMIENTO = [
+  'SST-01', 'SST-02', 'SST-03', 'SST-04', 'SST-05', 'SST-06', 'SST-07', 'SST-31', 'SST-32', 'SST-08',
+  'SST-10', 'SST-11', 'SST-12', 'SST-33', 'SST-13', 'SST-14', 'SST-34', 'SST-15', 'SST-16', 'SST-17',
+  'SST-18', 'SST-35', 'SST-19', 'SST-20', 'SST-21', 'SST-22', 'SST-36', 'SST-23', 'SST-24', 'SST-25', 'SST-37',
+];
+/** Orden de cada carpeta dentro del cuadro CUMPLIMIENTO (para mostrarlo igual que el documento). */
+export const CUMPLIMIENTO_ORDER: Record<string, number> = Object.fromEntries(CUMPLIMIENTO.map((c, i) => [c, i + 1]));
+
+export function programsFor(code: string): string | null {
+  if (!code.startsWith('SST-')) return null; // Ambiente, Médico, Social: todos los programas
+  const p: string[] = [];
+  if (GESTION_2026.includes(code)) p.push('gestion2026');
+  if (CUMPLIMIENTO.includes(code)) p.push('cumplimiento');
+  return p.join(',') || null;
+}
+
+export function inProgram(programs: string | null | undefined, program: string): boolean {
+  if (!programs) return true;
+  return programs.split(',').map((x) => x.trim()).includes(program);
+}

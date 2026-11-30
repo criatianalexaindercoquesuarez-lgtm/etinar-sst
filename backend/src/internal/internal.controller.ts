@@ -90,6 +90,19 @@ export class InternalController {
     return this.svc.projectDetail(req.user, id);
   }
 
+  @Get('projects/:id/folder-matrix')
+  folderMatrix(@Req() req: any, @Param('id') id: string, @Query('year') year: string) {
+    return this.svc.folderMatrix(req.user, id, year);
+  }
+
+  @Get('projects/:id/folder-matrix.xlsx')
+  async folderMatrixXlsx(@Req() req: any, @Param('id') id: string, @Query('year') year: string, @Res() res: Response) {
+    const f = await this.svc.folderMatrixExcel(req.user, id, year);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+    res.send(f.buffer);
+  }
+
   @Put('projects/:id/profile')
   @Roles(...EDITORS)
   saveProfile(@Req() req: any, @Param('id') id: string, @Body() body: any) {

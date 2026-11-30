@@ -64,6 +64,8 @@ export function periodFor(freq: Frequency, date: string): Period {
   const [y, m, d] = date.split('-').map(Number);
   const mm = String(m).padStart(2, '0');
   switch (freq) {
+    case 'diaria':
+      return { key: date, start: date, end: date };
     case 'semanal': {
       const start = addDays(date, 1 - isoWeekday(date));
       const { year, week } = isoWeek(date);
@@ -101,7 +103,8 @@ export function periodsBetween(freq: Frequency, from: string, to: string): Perio
   const out: Period[] = [];
   let p = periodFor(freq, from);
   while (p.start <= to) {
-    out.push(p);
+    // Las actividades diarias no se exigen los domingos.
+    if (!(freq === 'diaria' && isoWeekday(p.start) === 7)) out.push(p);
     p = periodFor(freq, addDays(p.end, 1));
   }
   return out;
