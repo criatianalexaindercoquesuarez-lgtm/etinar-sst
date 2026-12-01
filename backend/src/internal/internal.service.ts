@@ -242,6 +242,10 @@ export class InternalService {
         })
       : [];
     const lastMonth = year < Number(today.slice(0, 4)) ? 12 : year > Number(today.slice(0, 4)) ? 0 : Number(today.slice(5, 7));
+    // Meses anteriores al inicio de la obra no se muestran (ej. obligaciones anuales)
+    const proj = await this.projectsRepo.findOne({ where: { id: projectId } });
+    const ps = proj?.startDate ? String(proj.startDate).slice(0, 7) : null;
+    const firstMonth = ps && ps.slice(0, 4) === String(year) ? Number(ps.slice(5, 7)) : ps && ps > `${year}-12` ? 13 : 1;
     const SHORT = ['diaria', 'semanal', 'quincenal', 'mensual'];
 
     const cellOf = (list: ActivityInstance[]) => {
@@ -269,7 +273,7 @@ export class InternalService {
         const mm = String(m + 1).padStart(2, '0');
         const mStart = `${year}-${mm}-01`;
         const mEnd = `${year}-${mm}-31`;
-        if (m + 1 > lastMonth) return cellOf([]);
+        if (m + 1 > lastMonth || m + 1 < firstMonth) return cellOf([]);
         const list = SHORT.includes(t.frequency)
           ? mine.filter((i) => i.periodEnd.slice(0, 7) === `${year}-${mm}`)
           : mine.filter((i) => i.periodStart <= mEnd && i.periodEnd >= mStart);
