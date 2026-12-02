@@ -6,7 +6,9 @@ import { ACTIVITY_SEED, AM196_SEED } from './seed-data';
 import { ACTIVITY_FLAGS, AM196_RULES, programsFor } from './applicability';
 
 const RULES_VERSION = 1;
-const TEMPLATE_VERSION = 2;
+const TEMPLATE_VERSION = 3;
+/** v3: archivos que se actualizan cada mes se evalúan por el consolidado / historial de versiones */
+const EVIDENCE_MODES: Record<string, string> = { 'SST-32': 'consolidado', 'SST-34': 'consolidado' };
 
 /**
  * Carga los catálogos base (actividades por rol y requisitos del AM 196) solo
@@ -26,7 +28,7 @@ export class InternalSeedService implements OnModuleInit {
       const existingT = new Set((await this.templatesRepo.find({ select: { code: true } })).map((t) => t.code));
       const newT = ACTIVITY_SEED.map((a, i) => ({ a, i }))
         .filter(({ a }) => !existingT.has(a.code))
-        .map(({ a, i }) => this.templatesRepo.create({ ...a, sortOrder: i, active: true, programs: programsFor(a.code), requiresFlag: ACTIVITY_FLAGS[a.code] || null, rulesVersion: TEMPLATE_VERSION }));
+        .map(({ a, i }) => this.templatesRepo.create({ ...a, sortOrder: i, active: true, programs: programsFor(a.code), requiresFlag: ACTIVITY_FLAGS[a.code] || null, evidenceMode: EVIDENCE_MODES[a.code] || 'nuevo', rulesVersion: TEMPLATE_VERSION }));
       if (newT.length) await this.templatesRepo.save(newT);
 
       const existingR = new Set((await this.reqRepo.find({ select: { code: true } })).map((r) => r.code));
@@ -58,6 +60,7 @@ export class InternalSeedService implements OnModuleInit {
         if ((t.rulesVersion || 0) < 1 && ACTIVITY_FLAGS[t.code] && !t.requiresFlag) t.requiresFlag = ACTIVITY_FLAGS[t.code];
         // v2: programas de control (GESTIÓN SST 2026 / CUMPLIMIENTO)
         if (!t.programs) t.programs = programsFor(t.code);
+        if ((t.rulesVersion || 0) < 3 && EVIDENCE_MODES[t.code] && (!t.evidenceMode || t.evidenceMode === 'nuevo')) t.evidenceMode = EVIDENCE_MODES[t.code];
         t.rulesVersion = TEMPLATE_VERSION;
       }
       if (tUpd.length) await this.templatesRepo.save(tUpd);

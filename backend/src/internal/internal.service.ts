@@ -37,6 +37,7 @@ import { UserProjectsService } from '../user-projects/user-projects.service';
 import { AuditService } from '../common/audit.service';
 import { OneDriveService, GraphError } from './onedrive.service';
 import { DriveSyncService } from './drive-sync.service';
+import { IndicatorsService } from './indicators.service';
 import { InternalEngineService } from './internal-engine.service';
 import { addDays, ecToday, periodFor, semaphore } from './periods';
 
@@ -107,6 +108,7 @@ export class InternalService {
     private onedrive: OneDriveService,
     private driveSync: DriveSyncService,
     private engine: InternalEngineService,
+    private indicators: IndicatorsService,
   ) {}
 
   /* ------------------------------------------------------------------ */
@@ -220,6 +222,8 @@ export class InternalService {
       profile: (await this.profileRepo.findOne({ where: { projectId } })) || { projectId, workers: null, riskLevel: null, flags: {} },
       obraFlags: OBRA_FLAGS,
       programs: CONTROL_PROGRAMS,
+      indicators: await this.indicators.forProject(projectId),
+      indicatorNames: await this.indicators.sourceNames(),
     };
   }
 
@@ -353,6 +357,34 @@ export class InternalService {
   }
 
   /* ------------------------------------------------------------------ */
+  /* Consolidado de indicadores                                           */
+  /* ------------------------------------------------------------------ */
+
+  async indicatorsOverview(user: any) {
+    await this.scope(user);
+    return this.indicators.overview();
+  }
+
+  async configureIndicators(user: any, body: { url?: string; metric?: string }) {
+    const sc = await this.scope(user);
+    this.assertEdit(sc);
+    let res: any = {};
+    if ('url' in body) res = await this.indicators.configure(body.url || '');
+    if (body.metric !== undefined) res.metric = (await this.indicators.setReportMetric(body.metric)).metric;
+    await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_INDICATORS_CONFIG', entityType: 'Setting', entityId: 'indicators', details: JSON.stringify(body).slice(0, 300) });
+    await this.engine.run({ scan: false, source: 'indicadores' });
+    return { ...res, overview: await this.indicators.overview() };
+  }
+
+  async readIndicators(user: any) {
+    const sc = await this.scope(user);
+    this.assertEdit(sc);
+    const r = await this.indicators.read(true);
+    await this.engine.run({ scan: false, source: 'indicadores' });
+    return { ...r, overview: await this.indicators.overview() };
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Perfil de la obra (aplicabilidad)                                    */
   /* ------------------------------------------------------------------ */
 
@@ -379,6 +411,11 @@ export class InternalService {
         if (!exists) throw new BadRequestException(`No se encontró la carpeta "${path}" en las carpetas vinculadas de la obra. Pulsa "Sincronizar ahora" y vuelve a intentar.`);
       }
     }
+    let rematch = false;
+    if ('indicatorsName' in body) {
+      p.indicatorsName = String(body.indicatorsName || '').trim() || null;
+      rematch = true;
+    }
     if ('program' in body) {
       if (body.program && !(body.program in CONTROL_PROGRAMS)) throw new BadRequestException('Programa de control inválido');
       p.program = body.program || null;
@@ -389,6 +426,7 @@ export class InternalService {
       p.flags = flags;
     }
     await this.profileRepo.save(p);
+    if (rematch) await this.indicators.rematch();
     await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_PROJECT_PROFILE', entityType: 'ProjectProfile', entityId: projectId, details: JSON.stringify({ workers: p.workers, riskLevel: p.riskLevel, flags: p.flags }) });
     await this.historyRepo.save(this.historyRepo.create({ projectId, targetType: 'project', targetId: projectId, action: 'PERFIL_OBRA', detail: `Trabajadores: ${p.workers ?? '—'} · Riesgo: ${p.riskLevel ?? '—'}`, actor: user.email }));
     const ev = await this.engine.run({ scan: false, projectId, source: 'perfil' });
@@ -638,6 +676,7 @@ export class InternalService {
     if (body.discipline && !DISCIPLINES.includes(body.discipline)) throw new BadRequestException('Rol inválido');
     for (const k of ['code', 'name', 'description', 'discipline', 'frequency', 'keywords', 'defaultFolder', 'active']) if (k in body) (t as any)[k] = body[k];
     if ('requiresFlag' in body) t.requiresFlag = body.requiresFlag && body.requiresFlag in OBRA_FLAGS ? body.requiresFlag : null;
+    if ('evidenceMode' in body) t.evidenceMode = ['nuevo', 'actualizacion', 'consolidado'].includes(body.evidenceMode) ? body.evidenceMode : 'nuevo';
     if ('programs' in body) t.programs = String(body.programs || '').split(',').filter((x) => x in CONTROL_PROGRAMS).join(',') || null;
     for (const k of ['graceDays', 'minEvidence', 'sortOrder']) if (k in body) (t as any)[k] = Math.max(0, Number(body[k]) || 0);
     if (!t.code || !t.name || !t.discipline || !t.frequency) throw new BadRequestException('Código, nombre, rol y frecuencia son obligatorios');
@@ -649,6 +688,8 @@ export class InternalService {
       await this.instRepo.save(open);
     }
     await this.audit.log({ userId: user.userId, userEmail: user.email, action: id ? 'INTERNAL_TEMPLATE_UPDATE' : 'INTERNAL_TEMPLATE_CREATE', entityType: 'ActivityTemplate', entityId: t.id, details: `${t.code} ${t.name}` });
+    // Recalcular con la nueva configuración (modo de evidencia, palabras clave, programas…)
+    await this.engine.run({ scan: false, source: 'catalogo' });
     return t;
   }
 

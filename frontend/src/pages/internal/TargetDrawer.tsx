@@ -205,6 +205,9 @@ export default function TargetDrawer({
           {data.ruleText && <div className="text-xs text-steel-600 mt-1">{data.ruleText}{it.requirement.applicabilityNote ? ` — ${it.requirement.applicabilityNote}` : ''}</div>}
         </div>
       )}
+      {a && a.source === 'consolidado' && a.notes && (
+        <div className={`text-sm rounded p-3 border ${a.status === 'ejecutada' ? 'bg-verde-100 border-verde-600/30 text-verde-600' : 'bg-steel-50 border-steel-200 text-steel-700'}`}>{a.notes}</div>
+      )}
       {row.status === 'no_aplica' && row.naReason && (
         <div className="text-sm rounded p-3 border bg-steel-50 border-steel-200 text-steel-700">
           <b>No aplica:</b> {row.naReason.replace(/^No aplica:?\s*/, '')} No genera pendientes ni alertas.

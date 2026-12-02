@@ -14,6 +14,7 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
   const [risk, setRisk] = useState<string>(p.riskLevel || '');
   const [program, setProgram] = useState<string>(p.program || 'gestion2026');
   const [control, setControl] = useState<string>(p.controlPath ? `${p.controlLinkId || ''}|${p.controlPath}` : '');
+  const [indName, setIndName] = useState<string>(p.indicatorsName || '');
   const [folders, setFolders] = useState<{ linkId: string; path: string }[]>([]);
   useEffect(() => {
     api.get(`/internal/projects/${d.project.id}/folders`).then((r) => setFolders(r.data.filter((f: any) => f.path.split('/').length <= 3)));
@@ -29,7 +30,7 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
     try {
       const clean: Record<string, boolean> = {};
       for (const [k, v] of Object.entries(flags)) if (v === true || v === false) clean[k] = v;
-      const { data } = await api.put(`/internal/projects/${d.project.id}/profile`, { workers: workers === '' ? null : Number(workers), riskLevel: risk || null, flags: clean, program, controlLinkId: control.split('|')[0] || null, controlPath: control ? control.split('|').slice(1).join('|') : null });
+      const { data } = await api.put(`/internal/projects/${d.project.id}/profile`, { workers: workers === '' ? null : Number(workers), riskLevel: risk || null, flags: clean, program, controlLinkId: control.split('|')[0] || null, controlPath: control ? control.split('|').slice(1).join('|') : null, indicatorsName: indName || null });
       const na = data.evaluation?.am196?.no_aplica ?? 0;
       setMsg({ ok: true, text: `✓ Guardado. Matriz recalculada: ${na} requisito(s) AM 196 no aplican a esta obra.` });
       reload();
@@ -72,6 +73,19 @@ export default function ProjectProfileForm({ d, reload }: { d: any; reload: () =
           El cuadro de cumplimiento se calcula solo con lo que está dentro de esta subcarpeta. El resto de la carpeta principal (horas hombre, AM 196, otros años) se sigue leyendo para trazabilidad y explorador.
         </span>
       </label>
+      {(d.indicatorNames || []).length > 0 && (
+        <label className="block text-xs text-steel-600 max-w-2xl mb-4">
+          Nombre de la obra en el consolidado de indicadores
+          <select className={inputCls} disabled={!d.canEdit} value={indName} onChange={(e) => setIndName(e.target.value)}>
+            <option value="">Automático (por nombre o código de la obra)</option>
+            {d.indicatorNames.map((n: string) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="grid md:grid-cols-2 gap-4 max-w-2xl">
         <label className="text-xs text-steel-600">
           Número de trabajadores de la obra

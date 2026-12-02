@@ -169,6 +169,14 @@ export class DriveItem {
   @Column({ type: 'varchar', nullable: true })
   eTag: string | null;
 
+  /** Fechas de cada versión del archivo en OneDrive (para archivos que se actualizan cada mes) */
+  @Column({ type: 'simple-json', nullable: true })
+  versionDates: string[] | null;
+
+  /** eTag con el que se leyó el historial de versiones (para no volver a pedirlo si no cambió) */
+  @Column({ type: 'varchar', nullable: true })
+  versionsEtag: string | null;
+
   /** Ya no existe en OneDrive (se conserva para trazabilidad, nunca se borra). */
   @Column({ default: false })
   removed: boolean;
@@ -305,6 +313,15 @@ export class ActivityTemplate {
   /** Programas de control en los que está esta carpeta (coma), ej. "gestion2026,cumplimiento"; vacío = todos */
   @Column({ type: 'varchar', nullable: true })
   programs: string | null;
+
+  /**
+   * Cómo se reconoce el cumplimiento del período:
+   *  - nuevo: aparece un archivo nuevo en el período (por defecto)
+   *  - actualizacion: un archivo existente se actualizó en el período (historial de versiones de OneDrive)
+   *  - consolidado: la obra reportó su dato en el consolidado de indicadores (valor > 0 en el mes)
+   */
+  @Column({ type: 'varchar', default: 'nuevo' })
+  evidenceMode: string;
 
   @Column({ type: 'integer', default: 0 })
   rulesVersion: number;
@@ -832,11 +849,48 @@ export class ProjectProfile {
   @Column({ type: 'text', nullable: true })
   controlPath: string | null;
 
+  /** Nombre de la obra tal como aparece en el consolidado de indicadores (si difiere) */
+  @Column({ type: 'varchar', nullable: true })
+  indicatorsName: string | null;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
+}
+
+/** Valores leídos del consolidado de indicadores (Excel en OneDrive), por obra, métrica y mes. */
+@Entity('int_indicator_values')
+@Index(['sourceName', 'metric', 'year', 'month'], { unique: true })
+export class IndicatorValue {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  /** Obra del sistema (null si el nombre del Excel no se pudo asociar) */
+  @Column({ name: 'project_id', type: 'varchar', nullable: true })
+  projectId: string | null;
+
+  /** Nombre del proyecto en el Excel */
+  @Column()
+  sourceName: string;
+
+  /** Hoja / tabla, ej. "I GRAVEDAD" */
+  @Column()
+  metric: string;
+
+  @Column({ type: 'integer' })
+  year: number;
+
+  @Column({ type: 'integer' })
+  month: number;
+
+  @Column({ type: 'float', nullable: true })
+  value: number | null;
+
   @UpdateDateColumn()
   updatedAt: Date;
 }
 
 export const INTERNAL_ENTITIES = [
+  IndicatorValue,
   ProjectProfile,
   DriveLink,
   DriveItem,

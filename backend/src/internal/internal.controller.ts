@@ -90,6 +90,23 @@ export class InternalController {
     return this.svc.projectDetail(req.user, id);
   }
 
+  @Get('indicators')
+  indicators(@Req() req: any) {
+    return this.svc.indicatorsOverview(req.user);
+  }
+
+  @Put('indicators')
+  @Roles(...EDITORS)
+  configureIndicators(@Req() req: any, @Body() body: any) {
+    return this.svc.configureIndicators(req.user, body);
+  }
+
+  @Post('indicators/read')
+  @Roles(...EDITORS)
+  readIndicators(@Req() req: any) {
+    return this.svc.readIndicators(req.user);
+  }
+
   @Get('projects/:id/folder-matrix')
   folderMatrix(@Req() req: any, @Param('id') id: string, @Query('year') year: string) {
     return this.svc.folderMatrix(req.user, id, year);

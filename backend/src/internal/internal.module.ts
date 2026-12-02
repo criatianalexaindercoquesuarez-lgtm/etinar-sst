@@ -17,6 +17,7 @@ import { InternalService } from './internal.service';
 import { InternalSeedService } from './internal-seed.service';
 import { InternalController, InternalCronController } from './internal.controller';
 import { AsistenteAccessMiddleware } from './asistente-access.middleware';
+import { IndicatorsService } from './indicators.service';
 
 /**
  * DOCUMENTACIÓN INTERNA ETINAR: seguimiento de asistentes SST / Ambiente /
@@ -34,6 +35,7 @@ import { AsistenteAccessMiddleware } from './asistente-access.middleware';
   providers: [
     OneDriveService,
     DriveSyncService,
+    IndicatorsService,
     InternalSettingsService,
     InternalEngineService,
     InternalReportsService,

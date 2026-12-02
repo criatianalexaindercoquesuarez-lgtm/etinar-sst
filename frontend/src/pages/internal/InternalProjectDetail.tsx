@@ -112,6 +112,40 @@ function Summary({ d }: { d: any }) {
         <Kpi label="No ejecutadas" value={d.stats.vencidas} tone={d.stats.vencidas ? 'alert' : undefined} sub={`${d.stats.incompletas} incompletas`} />
         <Kpi label="Archivos indexados" value={d.fileCount} sub={`${d.links.length} carpeta(s) vinculada(s)`} />
       </div>
+      {d.indicators?.metrics?.length > 0 && (
+        <Card title={`Indicadores del consolidado (${d.indicators.status.fileName || 'Excel'})`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-steel-600 uppercase">
+                <tr className="border-b border-steel-200">
+                  <th className="text-left py-2">Tabla</th>
+                  {['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'].map((m) => (
+                    <th key={m} className="text-right py-2 px-1">
+                      {m}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {d.indicators.metrics.map((m: any) => (
+                  <tr key={m.metric + m.sourceName} className="border-b border-steel-100">
+                    <td className="py-1.5 pr-2">
+                      <div className="font-medium text-steel-900">{m.metric}</div>
+                      <div className="text-steel-400">{m.sourceName}</div>
+                    </td>
+                    {m.months.map((v: number | null, i: number) => (
+                      <td key={i} className={`py-1.5 px-1 text-right ${v ? 'text-steel-900' : 'text-steel-400'}`}>
+                        {v == null ? '' : Math.abs(v) >= 100 ? Math.round(v).toLocaleString('es-EC') : Math.round(v * 100) / 100}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-steel-400 mt-2">Valores leídos del consolidado (sin modificarlo). Última lectura: {d.indicators.status.lastRead ? new Date(d.indicators.status.lastRead).toLocaleString('es-EC') : '—'}</p>
+        </Card>
+      )}
       <Card title="Cumplimiento por asistente">
         {d.assignments.filter((a: any) => a.active).length === 0 ? (
           <Empty>Sin personal asignado.</Empty>

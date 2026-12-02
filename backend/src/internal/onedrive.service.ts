@@ -219,6 +219,59 @@ export class OneDriveService {
     return { ...sub, driveId: root.driveId, viaOwnerDrive: root.viaOwnerDrive };
   }
 
+  /** Fechas de todas las versiones de un archivo (historial de OneDrive). */
+  async listVersionDates(driveId: string, itemId: string): Promise<string[]> {
+    const out: string[] = [];
+    let next: string | null = `/drives/${driveId}/items/${itemId}/versions?$select=id,lastModifiedDateTime`;
+    while (next) {
+      const page: any = await this.json(next);
+      for (const v of page.value || []) if (v.lastModifiedDateTime) out.push(v.lastModifiedDateTime);
+      next = page['@odata.nextLink'] || null;
+    }
+    return out;
+  }
+
+  /** Descarga el contenido de un archivo. */
+  async download(driveId: string, itemId: string): Promise<Buffer> {
+    const url = await this.getDownloadUrl(driveId, itemId);
+    const res = await fetch(url);
+    if (!res.ok) throw new GraphError(res.status, `No se pudo descargar el archivo (${res.status})`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /**
+   * Resuelve un ARCHIVO a partir de:
+   *  - un enlace de compartir, o
+   *  - la dirección directa en un OneDrive personal:
+   *    https://etinar-my.sharepoint.com/personal/usuario_etinar_com/Documents/CARPETA/archivo.xlsx
+   */
+  async resolveFile(url: string): Promise<GraphItem & { driveId: string }> {
+    const clean = url.trim();
+    const direct = clean.match(/^https:\/\/([a-z0-9-]+-my\.sharepoint\.com)\/personal\/([^/?#]+)\/(?:Documents|Documentos)\/([^?#]+)$/i);
+    let item: GraphItem;
+    if (direct) {
+      const site = await this.json<any>(`/sites/${direct[1]}:/personal/${direct[2]}?$select=id`);
+      const path = decodeURIComponent(direct[3]).split('/').map(encodeURIComponent).join('/');
+      item = await this.json<GraphItem>(`/sites/${site.id}/drive/root:/${path}?$select=${SELECT}`);
+    } else {
+      try {
+        item = await this.json<GraphItem>(`/shares/${OneDriveService.encodeShareUrl(clean)}/driveItem?$select=${SELECT}`);
+      } catch (err) {
+        if (err instanceof GraphError && [400, 403, 404].includes(err.status)) {
+          throw new GraphError(
+            err.status,
+            'No se pudo abrir el enlace compartido. Usa la dirección directa del archivo, ej. https://etinar-my.sharepoint.com/personal/usuario_etinar_com/Documents/CARPETA/archivo.xlsx',
+          );
+        }
+        throw err;
+      }
+    }
+    if (item.folder) throw new GraphError(400, 'El enlace es de una carpeta; indica el archivo Excel del consolidado.');
+    const driveId = item.parentReference?.driveId;
+    if (!driveId) throw new GraphError(500, 'Graph no devolvió el driveId del archivo');
+    return { ...item, driveId };
+  }
+
   async getItem(driveId: string, itemId: string): Promise<GraphItem> {
     return this.json<GraphItem>(`/drives/${driveId}/items/${itemId}?$select=${SELECT}`);
   }

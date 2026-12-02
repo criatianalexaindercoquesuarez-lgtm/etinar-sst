@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Send, Download, Save, Plus } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import IndicatorsSettings from './IndicatorsSettings';
 import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS, OBRA_FLAGS, CONTROL_PROGRAMS } from './shared';
 
 export default function InternalSettings() {
@@ -178,6 +179,8 @@ export default function InternalSettings() {
               )}
             </div>
           </Card>
+
+          <IndicatorsSettings canEdit={!!canEdit} />
 
           <Card title="Reportes automáticos por correo">
             <div className="space-y-4">
@@ -407,6 +410,14 @@ function TemplatesEditor({ canEdit }: { canEdit: boolean }) {
             </div>
             <input className={inputCls} placeholder="Palabras clave" value={edit.keywords || ''} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} />
             <input className={inputCls} placeholder="Subcarpeta sugerida para cargas (ej. SST/Inspecciones)" value={edit.defaultFolder || ''} onChange={(e) => setEdit({ ...edit, defaultFolder: e.target.value })} />
+            <label className="text-xs text-steel-600 block">
+              Cómo se reconoce el cumplimiento
+              <select className={inputCls} value={edit.evidenceMode || 'nuevo'} onChange={(e) => setEdit({ ...edit, evidenceMode: e.target.value })}>
+                <option value="nuevo">Archivo nuevo en el período (registros, actas, fotos…)</option>
+                <option value="actualizacion">Archivo actualizado en el período (un mismo Excel que se edita cada mes)</option>
+                <option value="consolidado">Dato reportado en el consolidado de indicadores (si no hay dato, se usa la actualización del archivo)</option>
+              </select>
+            </label>
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <span className="text-xs text-steel-600">Programas de control:</span>
               {Object.entries(CONTROL_PROGRAMS).map(([k, v]) => {

@@ -21,6 +21,7 @@ import {
 import { Project } from '../entities/project.entity';
 import { StoredFile } from '../entities/stored-file.entity';
 import { DriveSyncService } from './drive-sync.service';
+import { IndicatorsService } from './indicators.service';
 import { evaluateRule, inProgram } from './applicability';
 import { CONTROL_PROGRAMS, DEFAULT_PROGRAM, ProjectProfile } from './internal.entities';
 import { OneDriveService } from './onedrive.service';
@@ -78,6 +79,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
     @InjectRepository(TrackingHistory) private historyRepo: Repository<TrackingHistory>,
     @InjectRepository(StoredFile) private storedRepo: Repository<StoredFile>,
     @InjectRepository(ProjectProfile) private profileRepo: Repository<ProjectProfile>,
+    private indicators: IndicatorsService,
     private driveSync: DriveSyncService,
     private onedrive: OneDriveService,
     private settings: InternalSettingsService,
@@ -117,6 +119,13 @@ export class InternalEngineService implements OnApplicationBootstrap {
         result.scan = opts.projectId ? await this.driveSync.scanProject(opts.projectId) : await this.driveSync.scanAll();
       } else if (opts.scan) {
         result.scan = { skipped: 'Microsoft 365 no configurado' };
+      }
+      if (opts.scan) {
+        try {
+          result.indicators = await this.indicators.read();
+        } catch (err) {
+          result.indicators = { error: String(err) };
+        }
       }
       result.pendingUploads = await this.pushPendingUploads();
       result.instancesCreated = await this.ensureInstances(today);
@@ -328,44 +337,74 @@ export class InternalEngineService implements OnApplicationBootstrap {
         const explicitIds = new Set(
           list.flatMap((i) => (evByTarget.get(i.id) || []).filter((e) => e.source !== 'auto').map((e) => e.driveItemRowId)),
         );
-        const pool = this.candidates(files, links, {
+        const matched = this.candidates(files, links, {
           folderPath: cfg?.folderPath,
           linkId: cfg?.linkId,
           keywords: t.keywords,
           purposes: [t.discipline, 'general'],
           discipline: t.discipline,
           scope: t.discipline === 'sst' && profile?.controlPath ? { linkId: profile.controlLinkId, path: profile.controlPath } : null,
-        })
-          .filter((f) => !explicitIds.has(f.id))
-          .map((f) => ({ f, d: this.fileDate(f) }))
-          .sort((a, b) => a.d.localeCompare(b.d));
+        }).filter((f) => !explicitIds.has(f.id));
+
+        // Modo "consolidado": la obra cumple el mes si reportó su dato en el consolidado de indicadores.
+        const consolidated = t.evidenceMode === 'consolidado' ? await this.indicators.monthValues(projectId) : null;
+        const useConsolidated = Boolean(consolidated && consolidated.size);
+
+        // Modo "actualizacion": cada versión del archivo (historial de OneDrive) cuenta para su mes.
+        let pool: { f: DriveItem; d: string }[];
+        if (useConsolidated) pool = [];
+        else if (t.evidenceMode === 'actualizacion' || t.evidenceMode === 'consolidado') {
+          await this.ensureVersions(matched);
+          pool = matched.flatMap((f) => {
+            const ds = new Set([...(f.versionDates || []).map((v) => ecDate(v)!), this.fileDate(f), ecDate(f.fileModifiedAt) || this.fileDate(f)]);
+            return [...ds].filter(Boolean).map((d) => ({ f, d }));
+          });
+        } else pool = matched.map((f) => ({ f, d: this.fileDate(f) }));
+        pool.sort((a, b) => a.d.localeCompare(b.d));
+        const multiPeriod = t.evidenceMode !== 'nuevo';
         const used = new Set<string>();
+        const keyOf = (c: { f: DriveItem; d: string }) => (multiPeriod ? `${c.f.id}|${c.d}` : c.f.id);
 
         for (const inst of list) {
           const explicit = (evByTarget.get(inst.id) || []).filter((e) => e.source !== 'auto');
           const auto: { f: DriveItem; d: string }[] = [];
+          const inAuto = (c: { f: DriveItem }) => multiPeriod && auto.some((a) => a.f.id === c.f.id);
           for (const c of pool) {
-            if (!used.has(c.f.id) && c.d >= inst.periodStart && c.d <= inst.periodEnd) {
+            if (!used.has(keyOf(c)) && !inAuto(c) && c.d >= inst.periodStart && c.d <= inst.periodEnd) {
               auto.push(c);
-              used.add(c.f.id);
+              used.add(keyOf(c));
             }
           }
           // Archivo entregado dentro del plazo de gracia (después del cierre del período)
           if (auto.length + explicit.length < t.minEvidence) {
             for (const c of pool) {
               if (auto.length + explicit.length >= t.minEvidence) break;
-              if (!used.has(c.f.id) && c.d > inst.periodEnd && c.d <= inst.dueDate) {
+              if (!used.has(keyOf(c)) && !inAuto(c) && c.d > inst.periodEnd && c.d <= inst.dueDate) {
                 auto.push(c);
-                used.add(c.f.id);
+                used.add(keyOf(c));
               }
             }
           }
-          changed += await this.persistAuto(inst.projectId, 'activity', inst.id, evByTarget.get(inst.id) || [], auto.map((a) => a.f), inst.review === 'validada');
+          if (!useConsolidated) {
+            changed += await this.persistAuto(inst.projectId, 'activity', inst.id, evByTarget.get(inst.id) || [], auto.map((a) => a.f), inst.review === 'validada');
+          }
+
+          // Consolidado de indicadores: valor reportado por la obra en el mes del período
+          let consolidatedNote: string | null = null;
+          const virtualDates: string[] = [];
+          if (useConsolidated) {
+            const v = consolidated!.get(inst.periodStart.slice(0, 7));
+            if (v != null && v > 0) {
+              virtualDates.push(inst.periodEnd);
+              consolidatedNote = `Reportado en el consolidado de indicadores (${this.indicators.metricLabel()}): ${Math.round(v * 100) / 100}`;
+            } else consolidatedNote = 'Sin dato reportado en el consolidado de indicadores para este mes.';
+          }
 
           // Fechas de todas las evidencias, para saber cuándo se completó
           const dates = [
             ...auto.map((a) => a.d),
             ...explicit.map((e) => ecDate(e.fileDate || e.createdAt) || today),
+            ...virtualDates,
           ].sort();
           const count = dates.length;
 
@@ -399,6 +438,10 @@ export class InternalEngineService implements OnApplicationBootstrap {
             inst.naReason = naReason;
             dirty = true;
           }
+          if (useConsolidated && inst.notes !== consolidatedNote) {
+            inst.notes = consolidatedNote;
+            dirty = true;
+          }
           if (naReason) status = 'no_aplica';
           else if (inst.review === 'validada') {
             status = 'ejecutada';
@@ -427,7 +470,7 @@ export class InternalEngineService implements OnApplicationBootstrap {
             inst.evidenceCount = count;
             inst.late = late;
             inst.completedAt = completedAt;
-            inst.source = inst.review === 'validada' ? 'manual' : count ? 'auto' : null;
+            inst.source = inst.review === 'validada' ? 'manual' : useConsolidated ? 'consolidado' : count ? 'auto' : null;
             await this.instRepo.save(inst);
           }
           counts[status] = (counts[status] || 0) + 1;
@@ -435,6 +478,21 @@ export class InternalEngineService implements OnApplicationBootstrap {
       }
     }
     return { ...counts, changed };
+  }
+
+  /** Lee (y guarda) el historial de versiones de los archivos que cambiaron desde la última lectura. */
+  private async ensureVersions(files: DriveItem[]) {
+    if (!this.onedrive.configured) return;
+    const stale = files.filter((f) => f.versionsEtag !== f.eTag).slice(0, 200);
+    for (const f of stale) {
+      try {
+        f.versionDates = await this.onedrive.listVersionDates(f.driveId, f.itemId);
+        f.versionsEtag = f.eTag;
+        await this.itemsRepo.update(f.id, { versionDates: f.versionDates, versionsEtag: f.versionsEtag });
+      } catch (err) {
+        this.logger.warn(`No se pudo leer el historial de versiones de ${f.path}: ${err}`);
+      }
+    }
   }
 
   /** Sincroniza las evidencias "auto" de un objetivo con el conjunto calculado. */
