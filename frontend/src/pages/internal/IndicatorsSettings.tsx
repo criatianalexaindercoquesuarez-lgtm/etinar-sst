@@ -87,6 +87,18 @@ export default function IndicatorsSettings({ canEdit }: { canEdit: boolean }) {
         </p>
       )}
 
+      {st.sheets?.length > 0 && (
+        <div className="mt-3 text-xs text-steel-600">
+          <span className="font-semibold">Hojas del Excel:</span>{' '}
+          {st.sheets.map((x: any) => (
+            <span key={x.sheet} className={`inline-block mr-1.5 mb-1 px-1.5 py-0.5 rounded ${x.tables ? 'bg-verde-100 text-verde-600' : 'bg-steel-50 text-steel-400'}`} title={x.note || `${x.tables} tabla(s), ${x.projects} fila(s) de proyecto`}>
+              {x.sheet}
+              {x.tables ? ` ✓` : ''}
+            </span>
+          ))}
+          <span className="block text-steel-400 mt-1">En verde, las hojas con una tabla de proyecto por mes que el sistema lee. En gris, las hojas sin ese formato (gráficos, dashboard, etc.).</span>
+        </div>
+      )}
       {d.metrics.length > 0 && (
         <div className="mt-4 space-y-3">
           <label className="block text-xs text-steel-600 max-w-md">

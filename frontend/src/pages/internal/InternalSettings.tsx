@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle, Send, Download, Save, Plus } from 'lucide-react'
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import IndicatorsSettings from './IndicatorsSettings';
+import IndicatorsCoverage from './IndicatorsCoverage';
 import { Card, Modal, btnPrimary, btnSecondary, downloadBlob, errMsg, fmtDateTime, inputCls, DISCIPLINE_LABELS, FREQ_LABELS, OBRA_FLAGS, CONTROL_PROGRAMS } from './shared';
 
 export default function InternalSettings() {
@@ -181,6 +182,7 @@ export default function InternalSettings() {
           </Card>
 
           <IndicatorsSettings canEdit={!!canEdit} />
+          <IndicatorsCoverage />
 
           <Card title="Reportes automáticos por correo">
             <div className="space-y-4">

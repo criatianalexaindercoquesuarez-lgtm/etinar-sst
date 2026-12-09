@@ -4,6 +4,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 import { api } from '../../lib/api';
 import { Bar, Card, Empty, EvidenceButtons, Kpi, Pct, DISCIPLINE_LABELS, DISCIPLINE_SHORT, fmtDate, fmtDateTime, inputBase } from './shared';
 import TargetDrawer from './TargetDrawer';
+import IndicatorsCoverage from './IndicatorsCoverage';
 
 const SEV: Record<string, string> = { alta: 'bg-rojo-600', media: 'bg-amarillo-600', baja: 'bg-steel-400' };
 
@@ -151,6 +152,8 @@ export default function InternalDashboard() {
           </tbody>
         </table>
       </Card>
+
+      <IndicatorsCoverage />
 
       <div className="grid lg:grid-cols-5 gap-6">
         <Card title="Cumplimiento por asistente" className="lg:col-span-3">

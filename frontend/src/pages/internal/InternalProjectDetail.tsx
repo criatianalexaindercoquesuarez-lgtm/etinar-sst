@@ -23,10 +23,12 @@ import { ActivitiesTable, Am196Table } from './tables';
 import LinkFolderModal from './LinkFolderModal';
 import ProjectProfileForm from './ProjectProfileForm';
 import FolderMatrix from './FolderMatrix';
+import IndicatorsMatrix from './IndicatorsMatrix';
 
 const TABS = [
   ['resumen', 'Resumen'],
   ['carpetas', 'Cumplimiento por carpeta'],
+  ['indicadores', 'Indicadores (consolidado)'],
   ['perfil', 'Perfil de la obra'],
   ['actividades', 'Actividades'],
   ['am196', 'Matriz AM 196'],
@@ -89,6 +91,7 @@ export default function InternalProjectDetail() {
       {tab === 'config' && <ActivityConfig projectId={id!} d={d} />}
       {tab === 'perfil' && <ProjectProfileForm d={d} reload={load} />}
       {tab === 'carpetas' && <FolderMatrix projectId={id!} />}
+      {tab === 'indicadores' && <IndicatorsMatrix projectId={id!} />}
     </div>
   );
 }

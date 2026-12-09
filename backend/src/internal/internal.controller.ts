@@ -107,6 +107,22 @@ export class InternalController {
     return this.svc.readIndicators(req.user);
   }
 
+  @Get('indicators/coverage')
+  indicatorsCoverage(@Req() req: any, @Query('year') year: string) {
+    return this.svc.indicatorsCoverage(req.user, year);
+  }
+
+  @Put('indicators/classify')
+  @Roles(...EDITORS)
+  classifyIndicator(@Req() req: any, @Body() body: any) {
+    return this.svc.classifyIndicator(req.user, body);
+  }
+
+  @Get('projects/:id/indicators-matrix')
+  indicatorsMatrix(@Req() req: any, @Param('id') id: string, @Query('year') year: string) {
+    return this.svc.projectIndicatorsMatrix(req.user, id, year);
+  }
+
   @Get('projects/:id/folder-matrix')
   folderMatrix(@Req() req: any, @Param('id') id: string, @Query('year') year: string) {
     return this.svc.folderMatrix(req.user, id, year);

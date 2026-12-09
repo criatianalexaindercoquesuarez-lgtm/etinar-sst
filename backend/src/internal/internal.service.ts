@@ -376,6 +376,28 @@ export class InternalService {
     return { ...res, overview: await this.indicators.overview() };
   }
 
+  async projectIndicatorsMatrix(user: any, projectId: string, year?: string) {
+    await this.assertProject(user, projectId);
+    const p = await this.projectsRepo.findOne({ where: { id: projectId } });
+    return this.indicators.projectMatrix(projectId, p?.startDate ? String(p.startDate) : null, Number(year) || undefined);
+  }
+
+  async indicatorsCoverage(user: any, year?: string) {
+    const sc = await this.scope(user);
+    const r = await this.indicators.coverage(Number(year) || undefined);
+    if (sc.projectIds) r.projects = r.projects.filter((x) => sc.projectIds!.includes(x.project.id));
+    return r;
+  }
+
+  async classifyIndicator(user: any, body: { metric?: string; code?: string | null }) {
+    const sc = await this.scope(user);
+    this.assertEdit(sc);
+    if (!body.metric) throw new BadRequestException('Falta la hoja/tabla');
+    const r = await this.indicators.classify(body.metric, body.code === undefined ? null : body.code);
+    await this.audit.log({ userId: user.userId, userEmail: user.email, action: 'INTERNAL_INDICATOR_CLASSIFY', entityType: 'Setting', entityId: 'indicators', details: `${body.metric} → ${body.code ?? 'automático'}`.slice(0, 300) });
+    return r;
+  }
+
   async readIndicators(user: any) {
     const sc = await this.scope(user);
     this.assertEdit(sc);
