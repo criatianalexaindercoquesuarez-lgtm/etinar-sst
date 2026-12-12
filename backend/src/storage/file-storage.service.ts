@@ -7,8 +7,9 @@ import type { Readable } from 'stream';
 import { R2StorageService } from './r2-storage.service';
 import { StoredFile } from '../entities/stored-file.entity';
 import { DocumentVersion } from '../entities/document-version.entity';
+import { OneDriveService } from '../internal/onedrive.service';
 
-export type StorageProvider = 'r2' | 'db' | 'local';
+export type StorageProvider = 'r2' | 'db' | 'local' | 'onedrive';
 
 export interface SaveResult {
   provider: StorageProvider;
@@ -44,6 +45,7 @@ export class FileStorageService {
   constructor(
     private r2: R2StorageService,
     @InjectRepository(StoredFile) private storedFilesRepo: Repository<StoredFile>,
+    private onedrive: OneDriveService,
   ) {
     this.logger.log(
       `Almacenamiento de archivos activo: ${this.activeProvider === 'r2' ? 'Cloudflare R2' : 'base de datos (PostgreSQL)'}`,
@@ -84,6 +86,18 @@ export class FileStorageService {
 
   /** Recupera el contenido de una versión. Devuelve null si el archivo ya no existe. */
   async get(version: DocumentVersion): Promise<FileContent | null> {
+    // Archivo que llegó por OneDrive: no se copia, se lee directamente de OneDrive.
+    if (version.storageProvider === 'onedrive' && version.driveId && version.driveItemId) {
+      if (!this.onedrive.configured) return null;
+      try {
+        const buffer = await this.onedrive.download(version.driveId, version.driveItemId);
+        return { buffer, contentType: version.contentType, size: buffer.length };
+      } catch (err: any) {
+        this.logger.warn(`No se pudo leer de OneDrive ${version.fileName}: ${err?.message || err}`);
+        return null;
+      }
+    }
+
     if (version.storageProvider === 'r2' && version.r2Key) {
       const file = await this.r2.getFileStream(version.r2Key);
       if (file) return { stream: file.stream, contentType: file.contentType };
@@ -109,6 +123,7 @@ export class FileStorageService {
 
   /** ¿Existe físicamente el archivo de esta versión? (sin descargarlo completo) */
   async exists(version: DocumentVersion): Promise<boolean> {
+    if (version.storageProvider === 'onedrive') return Boolean(version.driveItemId);
     if (version.storageProvider === 'db' && version.storedFileId) {
       return (await this.storedFilesRepo.count({ where: { id: version.storedFileId } })) > 0;
     }

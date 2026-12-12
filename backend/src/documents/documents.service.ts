@@ -22,6 +22,7 @@ import { AuditService } from '../common/audit.service';
 import { SharePointSyncService } from '../sharepoint/sharepoint-sync.service';
 import { UserProjectsService } from '../user-projects/user-projects.service';
 import { FileStorageService, SaveResult } from '../storage/file-storage.service';
+import { ContractorDriveService } from '../contractor-drive/contractor-drive.service';
 
 /** Multer decodifica el nombre como latin1; se reinterpreta como UTF-8. */
 export function fixFileName(name: string): string {
@@ -45,6 +46,7 @@ export class DocumentsService {
     private sharePointSync: SharePointSyncService,
     private userProjectsService: UserProjectsService,
     private fileStorage: FileStorageService,
+    private contractorDrive: ContractorDriveService,
   ) {}
 
   async upload(params: {
@@ -203,6 +205,17 @@ export class DocumentsService {
         });
       }
     }
+
+    // Copia en la carpeta de OneDrive del contratista (si está vinculada): el expediente queda completo en ambos medios
+    await this.contractorDrive.pushAppUpload({
+      projectId: project.id,
+      contractorId: contractor.id,
+      folderName: folder.name,
+      documentTypeName: documentType.name,
+      fileName: originalName,
+      buffer: fileBuffer,
+      versionId: savedVersion.id,
+    });
 
     return this.findOne(document.id);
   }

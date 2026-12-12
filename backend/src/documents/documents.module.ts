@@ -14,6 +14,7 @@ import { CommonModule } from '../common/common.module';
 import { SharePointModule } from '../sharepoint/sharepoint.module';
 import { UserProjectsModule } from '../user-projects/user-projects.module';
 import { StorageModule } from '../storage/storage.module';
+import { ContractorDriveModule } from '../contractor-drive/contractor-drive.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { StorageModule } from '../storage/storage.module';
     SharePointModule,
     UserProjectsModule,
     StorageModule,
+    ContractorDriveModule,
   ],
   providers: [DocumentsService, DocumentTypesService],
   controllers: [DocumentsController],

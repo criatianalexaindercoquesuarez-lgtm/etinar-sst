@@ -36,7 +36,7 @@ interface DocRow {
   documentType: { name: string };
   folder: { code: string; name: string };
   contractor: { legalName: string };
-  versions: { id: string; versionNumber: number; fileName: string; fileAvailable?: boolean }[];
+  versions: { id: string; versionNumber: number; fileName: string; fileAvailable?: boolean; source?: string }[];
 }
 
 export default function ProjectDetail() {
@@ -48,6 +48,7 @@ export default function ProjectDetail() {
   const [showTypeForm, setShowTypeForm] = useState(false);
   const [uploadType, setUploadType] = useState<DocType | null>(null);
   const [viewing, setViewing] = useState<{ versionId: string; fileName: string } | null>(null);
+  const [driveUrl, setDriveUrl] = useState<string | null>(null);
 
   const canManage = user && ['admin', 'coordinador_sst'].includes(user.role);
   const isContractor = user?.role === 'contratista';
@@ -58,6 +59,13 @@ export default function ProjectDetail() {
   }
 
   useEffect(load, [id]);
+  useEffect(() => {
+    if (user?.role !== 'contratista' || !user.contractorId) return;
+    api
+      .get(`/contractor-drive/contractor/${user.contractorId}`)
+      .then((r) => setDriveUrl(r.data.projects.find((x: any) => x.project.id === id)?.link?.webUrl || null))
+      .catch(() => undefined);
+  }, [id, user]);
 
   if (!project) return <p className="text-steel-400">Cargando proyecto...</p>;
 
@@ -75,6 +83,15 @@ export default function ProjectDetail() {
         <p className="text-steel-600 text-sm mt-1">
           {project.client} · {project.city} · Coordinador SST: {project.sstCoordinator}
         </p>
+        {isContractor && driveUrl && (
+          <p className="text-sm mt-2">
+            También puedes subir tus documentos en{' '}
+            <a href={driveUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#0364b8] underline">
+              tu carpeta de OneDrive de esta obra
+            </a>{' '}
+            (en la carpeta y el tipo de documento que corresponda). El sistema los registra y pasan a revisión SST.
+          </p>
+        )}
       </header>
 
       <div className="grid md:grid-cols-3 gap-6">
@@ -181,7 +198,10 @@ export default function ProjectDetail() {
                   <td className="px-6 py-3 font-medium text-steel-900">{d.documentType.name}</td>
                   <td className="px-6 py-3 text-steel-600">{d.contractor.legalName}</td>
                   <td className="px-6 py-3 text-steel-600">{d.folder.code} {d.folder.name}</td>
-                  <td className="px-6 py-3 text-steel-600">v{d.versions.length}</td>
+                  <td className="px-6 py-3 text-steel-600">
+                    v{d.versions.length}
+                    {latest?.source === 'onedrive' && <span className="ml-1.5 text-[10px] font-semibold text-[#0364b8] bg-[#e5f1fb] px-1.5 py-0.5 rounded">OneDrive</span>}
+                  </td>
                   <td className="px-6 py-3"><StatusBadge status={d.status} /></td>
                   <td className="px-6 py-3 text-right">
                     {latest && latest.fileAvailable === false && (

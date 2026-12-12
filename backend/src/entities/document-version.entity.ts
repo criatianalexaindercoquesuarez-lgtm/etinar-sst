@@ -69,6 +69,20 @@ export class DocumentVersion {
   @Column({ type: 'text', nullable: true })
   reviewComments: string;
 
+  /** Por dónde llegó el archivo: 'app' (aplicación / enlace público) u 'onedrive' (carpeta del contratista) */
+  @Column({ type: 'varchar', default: 'app' })
+  source: string;
+
+  /** Archivo en OneDrive (si llegó por OneDrive o se copió ahí desde la aplicación) */
+  @Column({ type: 'varchar', nullable: true })
+  driveId: string;
+
+  @Column({ type: 'varchar', nullable: true })
+  driveItemId: string;
+
+  @Column({ type: 'text', nullable: true })
+  driveWebUrl: string;
+
   @Column({ nullable: true })
   sharePointUrl: string;
 

@@ -19,6 +19,7 @@ export interface GraphItem {
   size?: number;
   webUrl?: string;
   eTag?: string;
+  cTag?: string;
   createdDateTime?: string;
   lastModifiedDateTime?: string;
   folder?: { childCount: number };
@@ -35,7 +36,7 @@ export interface WalkedItem {
 }
 
 const SELECT =
-  'id,name,size,webUrl,eTag,createdDateTime,lastModifiedDateTime,folder,file,parentReference,createdBy,lastModifiedBy';
+  'id,name,size,webUrl,eTag,cTag,createdDateTime,lastModifiedDateTime,folder,file,parentReference,createdBy,lastModifiedBy';
 
 export class GraphError extends Error {
   constructor(

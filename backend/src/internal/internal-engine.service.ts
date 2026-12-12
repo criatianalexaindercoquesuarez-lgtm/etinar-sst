@@ -62,6 +62,8 @@ export class InternalEngineService implements OnApplicationBootstrap {
   private busy = false;
   /** Se inyecta desde el módulo para evitar dependencia circular con reportes. */
   reportsRunner?: (today: string) => Promise<any>;
+  /** Otras lecturas de OneDrive que se ejecutan junto con la sincronización (ej. carpetas de contratistas) */
+  extraScans: { name: string; run: () => Promise<any> }[] = [];
 
   constructor(
     @InjectRepository(Project) private projectsRepo: Repository<Project>,
@@ -125,6 +127,15 @@ export class InternalEngineService implements OnApplicationBootstrap {
           result.indicators = await this.indicators.read();
         } catch (err) {
           result.indicators = { error: String(err) };
+        }
+      }
+      if (opts.scan && this.onedrive.configured && !opts.projectId) {
+        for (const job of this.extraScans) {
+          try {
+            result[job.name] = await job.run();
+          } catch (err) {
+            result[job.name] = { error: String((err as any)?.message || err) };
+          }
         }
       }
       result.pendingUploads = await this.pushPendingUploads();

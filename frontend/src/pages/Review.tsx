@@ -11,6 +11,9 @@ interface DocVersion {
   fileName: string;
   fileAvailable?: boolean;
   uploadedAt: string;
+  source?: string;
+  driveWebUrl?: string;
+  uploadedByName?: string;
 }
 
 interface PendingDoc {
@@ -126,6 +129,18 @@ export default function Review() {
                   <p className="text-xs text-steel-400 mt-1">
                     Archivo: {latest.fileName} · v{latest.versionNumber} · cargado{' '}
                     {new Date(latest.uploadedAt).toLocaleString('es-EC')}
+                    {latest.source === 'onedrive' ? (
+                      <span className="ml-1.5 inline-flex items-center gap-1 font-semibold text-[#0364b8] bg-[#e5f1fb] px-1.5 py-0.5 rounded">
+                        Llegó por OneDrive{latest.uploadedByName?.includes('·') ? ` (${latest.uploadedByName.split('·')[1].trim()})` : ''}
+                        {latest.driveWebUrl && (
+                          <a href={latest.driveWebUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                            abrir
+                          </a>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="ml-1.5 inline-flex font-semibold text-steel-600 bg-steel-50 px-1.5 py-0.5 rounded">Llegó por la aplicación</span>
+                    )}
                   </p>
                 )}
                 {latest && latest.fileAvailable === false && (

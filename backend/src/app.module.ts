@@ -38,6 +38,8 @@ import { TeamUsersModule } from './team-users/team-users.module';
 import { UserProjectsModule } from './user-projects/user-projects.module';
 import { InternalModule } from './internal/internal.module';
 import { INTERNAL_ENTITIES } from './internal/internal.entities';
+import { CONTRACTOR_DRIVE_ENTITIES } from './contractor-drive/contractor-drive.entities';
+import { ContractorDriveModule } from './contractor-drive/contractor-drive.module';
 
 const ENTITIES = [
   User,
@@ -58,6 +60,7 @@ const ENTITIES = [
   UserProject,
   StoredFile,
   ...INTERNAL_ENTITIES,
+  ...CONTRACTOR_DRIVE_ENTITIES,
 ];
 
 @Module({
@@ -95,6 +98,7 @@ const ENTITIES = [
     TeamUsersModule,
     UserProjectsModule,
     InternalModule,
+    ContractorDriveModule,
   ],
 })
 export class AppModule {}

@@ -8,7 +8,7 @@ import { CommonModule } from '../common/common.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SharePointModule } from '../sharepoint/sharepoint.module';
 import { UserProjectsModule } from '../user-projects/user-projects.module';
-import { OneDriveService } from './onedrive.service';
+import { OneDriveModule } from './onedrive.module';
 import { DriveSyncService } from './drive-sync.service';
 import { InternalEngineService } from './internal-engine.service';
 import { InternalReportsService } from './internal-reports.service';
@@ -31,9 +31,9 @@ import { IndicatorsService } from './indicators.service';
     NotificationsModule,
     SharePointModule,
     UserProjectsModule,
+    OneDriveModule,
   ],
   providers: [
-    OneDriveService,
     DriveSyncService,
     IndicatorsService,
     InternalSettingsService,
@@ -43,6 +43,7 @@ import { IndicatorsService } from './indicators.service';
     InternalSeedService,
   ],
   controllers: [InternalCronController, InternalController],
+  exports: [InternalEngineService],
 })
 export class InternalModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, X, ShieldAlert, KeyRound, Copy, Check, RefreshCw, Building2 } from 'lucide-react';
+import { Plus, X, ShieldAlert, KeyRound, Copy, Check, RefreshCw, Building2, Cloud } from 'lucide-react';
+import ContractorDriveModal from '../components/ContractorDriveModal';
+import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { ContractorStatusBadge } from '../components/Badges';
 
@@ -41,6 +43,9 @@ export default function Contractors() {
   const [showForm, setShowForm] = useState(false);
   const [accessFor, setAccessFor] = useState<Contractor | null>(null);
   const [assignFor, setAssignFor] = useState<Contractor | null>(null);
+  const [driveFor, setDriveFor] = useState<Contractor | null>(null);
+  const { user } = useAuth();
+  const canEdit = !!user && ['admin', 'coordinador_sst'].includes(user.role);
 
   function load() {
     api.get('/contractors').then((r) => setContractors(r.data));
@@ -95,6 +100,12 @@ export default function Contractors() {
                 <td className="px-6 py-3 text-right">
                   <div className="flex items-center justify-end gap-4">
                     <button
+                      onClick={() => setDriveFor(c)}
+                      className="flex items-center gap-1.5 text-xs font-semibold text-steel-500 hover:text-[#0364b8]"
+                    >
+                      <Cloud size={13} /> OneDrive
+                    </button>
+                    <button
                       onClick={() => setAssignFor(c)}
                       className="flex items-center gap-1.5 text-xs font-semibold text-steel-500 hover:text-safety-500"
                     >
@@ -124,6 +135,7 @@ export default function Contractors() {
       {accessFor && (
         <PortalAccessModal contractor={accessFor} onClose={() => setAccessFor(null)} />
       )}
+      {driveFor && <ContractorDriveModal contractor={driveFor} canEdit={canEdit} onClose={() => setDriveFor(null)} />}
       {assignFor && (
         <AssignProjectModal contractor={assignFor} onClose={() => setAssignFor(null)} />
       )}
