@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { HealthController } from './health.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
 import { join } from 'path';
@@ -100,5 +101,6 @@ const ENTITIES = [
     InternalModule,
     ContractorDriveModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

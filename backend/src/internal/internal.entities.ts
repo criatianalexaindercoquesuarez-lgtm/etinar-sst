@@ -106,6 +106,7 @@ export class DriveLink {
 /** Índice de metadatos de cada archivo/carpeta de OneDrive (sin contenido). */
 @Entity('int_drive_items')
 @Index(['linkId', 'itemId'], { unique: true })
+@Index(['projectId', 'isFolder', 'removed'])
 export class DriveItem {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -228,6 +229,7 @@ export class InternalStaff {
 }
 
 @Entity('int_staff_assignments')
+@Index(['projectId'])
 export class StaffAssignment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -604,6 +606,7 @@ export class Am196Item {
 /** Vínculo de un archivo (de OneDrive) con una actividad o requisito AM 196. */
 @Entity('int_evidence')
 @Index(['targetType', 'targetId', 'driveItemRowId'], { unique: true })
+@Index(['projectId'])
 export class Evidence {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -663,6 +666,7 @@ export class Evidence {
 
 @Entity('int_alerts')
 @Index(['dedupeKey'], { unique: true })
+@Index(['projectId', 'resolved'])
 export class InternalAlert {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -860,6 +864,7 @@ export class ProjectProfile {
 /** Valores leídos del consolidado de indicadores (Excel en OneDrive), por obra, métrica y mes. */
 @Entity('int_indicator_values')
 @Index(['sourceName', 'metric', 'year', 'month'], { unique: true })
+@Index(['projectId', 'year'])
 export class IndicatorValue {
   @PrimaryGeneratedColumn('uuid')
   id: string;

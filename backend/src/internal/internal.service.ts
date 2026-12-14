@@ -171,27 +171,44 @@ export class InternalService {
     const all = await this.projectsRepo.find({ order: { code: 'ASC' } });
     const projects = all.filter((p) => ids.includes(p.id));
     const monthStart = today.slice(0, 8) + '01';
-    const out: any[] = [];
-    for (const p of projects) {
-      const insts = await this.instRepo.find({ where: { projectId: p.id, periodEnd: Between(addDays(today, -90), addDays(today, 400)) } });
-      const ams = await this.amRepo.find({ where: { projectId: p.id } });
-      const links = await this.linksRepo.find({ where: { projectId: p.id } });
-      const staff = await this.assignRepo.find({ where: { projectId: p.id, active: true }, relations: { staff: true } });
+    // Una consulta por tabla para todas las obras (no una por obra), en paralelo
+    const pids = projects.map((p) => p.id);
+    const [instsAll, amsAll, linksAll, staffAll, alertRows] = pids.length
+      ? await Promise.all([
+          this.instRepo.find({
+            where: { projectId: In(pids), periodEnd: Between(addDays(today, -90), addDays(today, 400)) },
+            select: { id: true, projectId: true, staffId: true, status: true, dueDate: true, periodStart: true, periodEnd: true, late: true },
+          }),
+          this.amRepo.find({ where: { projectId: In(pids) }, select: { id: true, projectId: true, status: true } }),
+          this.linksRepo.find({ where: { projectId: In(pids) } }),
+          this.assignRepo.find({ where: { projectId: In(pids), active: true }, relations: { staff: true } }),
+          this.alertsRepo
+            .createQueryBuilder('a')
+            .select('a.projectId', 'projectId')
+            .addSelect('COUNT(*)', 'n')
+            .where('a.projectId IN (:...pids) AND a.resolved = :r', { pids, r: false })
+            .groupBy('a.projectId')
+            .getRawMany(),
+        ])
+      : [[], [], [], [], []];
+    const alertCount = new Map((alertRows as any[]).map((r) => [r.projectId, Number(r.n)]));
+    const out: any[] = projects.map((p) => {
+      const insts = instsAll.filter((i) => i.projectId === p.id);
       const monthInsts = insts.filter((i) => i.periodEnd >= monthStart || (i.periodStart <= today && i.periodEnd >= monthStart));
-      out.push({
+      return {
         id: p.id,
         code: p.code,
         name: p.name,
         city: p.city,
         status: p.status,
-        staff: staff.map((a) => ({ id: a.staff.id, name: a.staff.fullName, discipline: a.staff.discipline })),
-        links: links.map((l) => ({ id: l.id, purpose: l.purpose, label: l.label, folderName: l.folderName, status: l.status, lastScanAt: l.lastScanAt, itemCount: l.itemCount })),
+        staff: staffAll.filter((a) => a.projectId === p.id).map((a) => ({ id: a.staff.id, name: a.staff.fullName, discipline: a.staff.discipline })),
+        links: linksAll.filter((l) => l.projectId === p.id).map((l) => ({ id: l.id, purpose: l.purpose, label: l.label, folderName: l.folderName, status: l.status, lastScanAt: l.lastScanAt, itemCount: l.itemCount })),
         last90: stats(insts.filter((i) => i.periodEnd <= today || i.status === 'ejecutada'), today),
         month: stats(monthInsts, today),
-        am196: amStats(ams),
-        alerts: await this.alertsRepo.count({ where: { projectId: p.id, resolved: false } }),
-      });
-    }
+        am196: amStats(amsAll.filter((a) => a.projectId === p.id)),
+        alerts: alertCount.get(p.id) || 0,
+      };
+    });
     // Obras sin seguimiento interno aún (para poder vincularlas)
     const available = sc.canEdit ? all.filter((p) => !ids.includes(p.id) && (!sc.projectIds || sc.projectIds.includes(p.id))).map((p) => ({ id: p.id, code: p.code, name: p.name })) : [];
     return { projects: out, available };
@@ -199,14 +216,21 @@ export class InternalService {
 
   async projectDetail(user: any, projectId: string) {
     const sc = await this.assertProject(user, projectId);
-    const p = await this.projectsRepo.findOne({ where: { id: projectId } });
-    if (!p) throw new NotFoundException('Obra no encontrada');
     const today = ecToday();
-    const links = await this.linksRepo.find({ where: { projectId }, order: { createdAt: 'ASC' } });
-    const assigns = await this.assignRepo.find({ where: { projectId }, relations: { staff: true }, order: { createdAt: 'ASC' } });
-    const insts = await this.instRepo.find({ where: { projectId } });
-    const ams = await this.amRepo.find({ where: { projectId } });
-    const fileCount = await this.itemsRepo.count({ where: { projectId, isFolder: false, removed: false } });
+    // Todas las consultas en paralelo (la base está en otro servidor: en serie se suman las demoras)
+    const [p, links, assigns, insts, ams, fileCount, alerts, profile, indicators, indicatorNames] = await Promise.all([
+      this.projectsRepo.findOne({ where: { id: projectId } }),
+      this.linksRepo.find({ where: { projectId }, order: { createdAt: 'ASC' } }),
+      this.assignRepo.find({ where: { projectId }, relations: { staff: true }, order: { createdAt: 'ASC' } }),
+      this.instRepo.find({ where: { projectId }, select: { id: true, staffId: true, status: true, dueDate: true, periodStart: true, periodEnd: true, late: true } }),
+      this.amRepo.find({ where: { projectId }, select: { id: true, status: true } }),
+      this.itemsRepo.count({ where: { projectId, isFolder: false, removed: false } }),
+      this.alertsRepo.find({ where: { projectId, resolved: false }, order: { createdAt: 'DESC' }, take: 50 }),
+      this.profileRepo.findOne({ where: { projectId } }),
+      this.indicators.forProject(projectId),
+      this.indicators.sourceNames(),
+    ]);
+    if (!p) throw new NotFoundException('Obra no encontrada');
     return {
       project: p,
       canEdit: sc.canEdit,
@@ -218,12 +242,12 @@ export class InternalService {
       stats: stats(insts.filter((i) => i.periodStart <= today), today),
       am196: amStats(ams),
       fileCount,
-      alerts: await this.alertsRepo.find({ where: { projectId, resolved: false }, order: { createdAt: 'DESC' }, take: 50 }),
-      profile: (await this.profileRepo.findOne({ where: { projectId } })) || { projectId, workers: null, riskLevel: null, flags: {} },
+      alerts,
+      profile: profile || { projectId, workers: null, riskLevel: null, flags: {} },
       obraFlags: OBRA_FLAGS,
       programs: CONTROL_PROGRAMS,
-      indicators: await this.indicators.forProject(projectId),
-      indicatorNames: await this.indicators.sourceNames(),
+      indicators,
+      indicatorNames,
     };
   }
 
@@ -1152,15 +1176,18 @@ export class InternalService {
     const current = insts.filter((i) => i.periodStart <= today);
     const monthStart = today.slice(0, 8) + '01';
     const monthInsts = current.filter((i) => i.periodEnd >= monthStart);
-    const ams = ids.length ? await this.amRepo.find({ where: { projectId: In(ids) }, relations: { requirement: true } }) : [];
-    const staff = await this.staffRepo.find();
-    const assigns = ids.length ? await this.assignRepo.find({ where: { projectId: In(ids), active: true } }) : [];
-    const alerts = ids.length ? await this.alertsRepo.find({ where: { projectId: In(ids), resolved: false }, order: { createdAt: 'DESC' } }) : [];
-    const filesTotal = ids.length ? await this.itemsRepo.count({ where: { projectId: In(ids), isFolder: false, removed: false } }) : 0;
-    const filesMonth = ids.length
-      ? await this.itemsRepo.count({ where: { projectId: In(ids), isFolder: false, removed: false, fileCreatedAt: Between(new Date(`${monthStart}T00:00:00-05:00`), new Date()) } })
-      : 0;
-    const evidence = ids.length ? await this.evidenceRepo.find({ where: { projectId: In(ids) }, order: { createdAt: 'DESC' }, take: 25 }) : [];
+    const none = <T,>(v: T) => Promise.resolve(v);
+    const [ams, staff, assigns, alerts, filesTotal, filesMonth, evidence] = await Promise.all([
+      ids.length ? this.amRepo.find({ where: { projectId: In(ids) }, relations: { requirement: true } }) : none([] as Am196Item[]),
+      this.staffRepo.find(),
+      ids.length ? this.assignRepo.find({ where: { projectId: In(ids), active: true } }) : none([] as StaffAssignment[]),
+      ids.length ? this.alertsRepo.find({ where: { projectId: In(ids), resolved: false }, order: { createdAt: 'DESC' } }) : none([] as InternalAlert[]),
+      ids.length ? this.itemsRepo.count({ where: { projectId: In(ids), isFolder: false, removed: false } }) : none(0),
+      ids.length
+        ? this.itemsRepo.count({ where: { projectId: In(ids), isFolder: false, removed: false, fileCreatedAt: Between(new Date(`${monthStart}T00:00:00-05:00`), new Date()) } })
+        : none(0),
+      ids.length ? this.evidenceRepo.find({ where: { projectId: In(ids) }, order: { createdAt: 'DESC' }, take: 25 }) : none([] as Evidence[]),
+    ]);
     const codeOf = new Map(projects.map((p) => [p.id, p.code]));
     const last30 = current.filter((i) => i.periodEnd >= addDays(today, -30));
 

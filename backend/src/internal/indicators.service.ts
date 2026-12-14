@@ -45,11 +45,44 @@ export class IndicatorsService {
 
   /* ---------------- configuración interna (no editable como ajuste general) ---------------- */
 
-  private async getVal(key: string): Promise<string | null> {
-    const r = await this.settingsRepo.findOne({ where: { key } });
-    return r ? r.value : null;
+  /*
+   * Caché en memoria: la base de datos está en otro servidor y cada consulta suma
+   * demora. Los ajustes del consolidado solo los cambia este servicio, y los
+   * resultados calculados se invalidan cada vez que se lee el Excel o se reclasifica.
+   */
+  private settingsCache: { at: number; map: Map<string, string> } | null = null;
+  private metricsCache: { at: number; byYear: Map<number | 'all', string[]> } | null = null;
+  private coverageCache = new Map<number, { at: number; data: any }>();
+  private static TTL = 10 * 60 * 1000;
+
+  private invalidate() {
+    this.metricsCache = null;
+    this.coverageCache.clear();
   }
+
+  private async getVal(key: string): Promise<string | null> {
+    if (!this.settingsCache || Date.now() - this.settingsCache.at > IndicatorsService.TTL) {
+      const rows = await this.settingsRepo.createQueryBuilder('s').where('s.key LIKE :k', { k: 'indicators%' }).getMany();
+      this.settingsCache = { at: Date.now(), map: new Map(rows.map((r) => [r.key, r.value])) };
+    }
+    return this.settingsCache.map.get(key) ?? null;
+  }
+
+  /** Hojas/tablas distintas leídas (por año o todas), en caché. */
+  private async distinctMetrics(year?: number): Promise<string[]> {
+    if (!this.metricsCache || Date.now() - this.metricsCache.at > IndicatorsService.TTL) this.metricsCache = { at: Date.now(), byYear: new Map() };
+    const k = year ?? 'all';
+    if (!this.metricsCache.byYear.has(k)) {
+      const qb = this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.metric', 'metric');
+      if (year) qb.where('v.year = :year', { year });
+      this.metricsCache.byYear.set(k, (await qb.getRawMany()).map((m) => m.metric as string));
+    }
+    return this.metricsCache.byYear.get(k)!;
+  }
+
   private async setVal(key: string, value: string) {
+    if (this.settingsCache) this.settingsCache.map.set(key, value);
+    this.invalidate();
     const r = await this.settingsRepo.findOne({ where: { key } });
     if (r) {
       r.value = value;
@@ -58,6 +91,7 @@ export class IndicatorsService {
   }
 
   async status() {
+    await this.getVal('indicatorsYear'); // carga la caché de ajustes en una sola consulta
     return {
       url: (await this.getVal('indicatorsWorkbookUrl')) || '',
       fileName: await this.getVal('indicatorsFileName'),
@@ -80,8 +114,7 @@ export class IndicatorsService {
   async reportMetric(): Promise<string | null> {
     const v = await this.getVal('indicatorsReportMetric');
     if (v) return v;
-    const metrics = await this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.metric', 'metric').getRawMany();
-    const list = metrics.map((m) => m.metric as string);
+    const list = await this.distinctMetrics();
     return list.find((m) => norm(m).includes('gravedad')) || list[0] || null;
   }
 
@@ -121,7 +154,7 @@ export class IndicatorsService {
     try {
       titles = JSON.parse((await this.getVal('indicatorsTitles')) || '{}');
     } catch {}
-    const metrics = await this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.metric', 'metric').where('v.year = :year', { year }).getRawMany();
+    const metrics = (await this.distinctMetrics(year)).map((metric) => ({ metric }));
     return metrics.map(({ metric }) => ({ metric: metric as string, code: classifyMetric(metric, overrides, titles[metric]), title: titles[metric] || null, manual: metric in overrides }));
   }
 
@@ -146,31 +179,40 @@ export class IndicatorsService {
       const matcher = await this.matcher();
       let saved = 0;
       const names = new Set<string>();
+      // Se cargan los valores del año una sola vez y se guardan solo los cambios, en lotes
+      const existingAll = await this.valuesRepo.find({ where: { year } });
+      const byKey = new Map(existingAll.map((v) => [`${v.sourceName}|${v.metric}|${v.month}`, v]));
+      const toSave: IndicatorValue[] = [];
       for (const t of tables) {
         for (const r of t.rows) {
           names.add(r.name);
           const projectId = matcher(r.name);
           for (let m = 0; m < 12; m++) {
             const value = r.months[m];
-            const existing = await this.valuesRepo.findOne({ where: { sourceName: r.name, metric: t.metric, year, month: m + 1 } });
+            const k = `${r.name}|${t.metric}|${m + 1}`;
+            const existing = byKey.get(k);
             if (existing) {
-              if (existing.value !== value || existing.projectId !== projectId) {
+              const cur = existing.value == null ? null : Number(existing.value);
+              if (cur !== value || existing.projectId !== projectId) {
                 existing.value = value;
                 existing.projectId = projectId;
-                await this.valuesRepo.save(existing);
-                saved++;
+                toSave.push(existing);
               }
             } else {
-              await this.valuesRepo.save(this.valuesRepo.create({ sourceName: r.name, metric: t.metric, year, month: m + 1, value, projectId }));
-              saved++;
+              const nv = this.valuesRepo.create({ sourceName: r.name, metric: t.metric, year, month: m + 1, value, projectId });
+              byKey.set(k, nv);
+              toSave.push(nv);
             }
           }
         }
       }
+      for (let i = 0; i < toSave.length; i += 200) await this.valuesRepo.save(toSave.slice(i, i + 200));
+      saved = toSave.length;
       // Tablas que ya no existen en el Excel: se quitan para no mostrar datos viejos
       const current = tables.map((t) => t.metric);
       const stale = await this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.metric', 'metric').where('v.year = :year', { year }).getRawMany();
       for (const { metric } of stale) if (!current.includes(metric)) await this.valuesRepo.delete({ year, metric });
+      this.invalidate();
       await this.setVal('indicatorsFileName', file.name);
       await this.setVal('indicatorsWebUrl', file.webUrl || '');
       await this.setVal('indicatorsLastRead', new Date().toISOString());
@@ -334,6 +376,7 @@ export class IndicatorsService {
     for (const { name } of names) {
       await this.valuesRepo.update({ sourceName: name }, { projectId: m(name) });
     }
+    this.invalidate();
   }
 
   /* ---------------- consultas ---------------- */
@@ -373,10 +416,10 @@ export class IndicatorsService {
       if (!byName.has(r.sourceName)) byName.set(r.sourceName, { name: r.sourceName, projectId: r.projectId, reported: [] });
       if (r.value && r.value > 0) byName.get(r.sourceName)!.reported.push(r.month);
     }
-    const metrics = await this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.metric', 'metric').getRawMany();
+    const metrics = await this.distinctMetrics();
     return {
       status: await this.status(),
-      metrics: metrics.map((m) => m.metric),
+      metrics,
       rows: [...byName.values()]
         .map((x) => ({ ...x, project: x.projectId ? { id: x.projectId, code: projects.get(x.projectId)?.code, name: projects.get(x.projectId)?.name } : null, reported: x.reported.sort((a, b) => a - b) }))
         .sort((a, b) => a.name.localeCompare(b.name)),
@@ -462,15 +505,22 @@ export class IndicatorsService {
   async coverage(yearQ?: number) {
     const today = ecToday();
     const year = yearQ || Number(await this.getVal('indicatorsYear')) || Number(today.slice(0, 4));
+    const hit = this.coverageCache.get(year);
+    if (hit && Date.now() - hit.at < IndicatorsService.TTL && hit.data.today === today) return hit.data;
+    const data = await this.computeCoverage(year, today);
+    this.coverageCache.set(year, { at: Date.now(), data });
+    return data;
+  }
+
+  private async computeCoverage(year: number, today: string) {
     const ids = (await this.valuesRepo.createQueryBuilder('v').select('DISTINCT v.projectId', 'id').where('v.year = :year AND v.projectId IS NOT NULL', { year }).getRawMany()).map((x) => x.id as string);
     const projects = (await this.projectsRepo.find()).filter((p) => ids.includes(p.id)).sort((a, b) => String(a.code).localeCompare(String(b.code)));
     const out: { project: { id: string; code: string; name: string }; pct: number | null; catalog: Awaited<ReturnType<IndicatorsService['projectMatrix']>>['catalog'] }[] = [];
-    for (const p of projects) {
-      const m = await this.projectMatrix(p.id, p.startDate ? String(p.startDate) : null, year);
-      out.push({ project: { id: p.id, code: p.code, name: p.name }, pct: m.pct, catalog: m.catalog });
-    }
+    const mats = await Promise.all(projects.map((p) => this.projectMatrix(p.id, p.startDate ? String(p.startDate) : null, year)));
+    projects.forEach((p, i) => out.push({ project: { id: p.id, code: p.code, name: p.name }, pct: mats[i].pct, catalog: mats[i].catalog }));
     const classified = await this.classifiedMetrics(year);
     return {
+      today,
       year,
       catalog: this.catalog(),
       notConsidered: INDICATOR_CATALOG.filter((i) => !classified.some((c) => c.code === i.code)).map((i) => ({ code: i.code, name: i.name, group: i.group })),
